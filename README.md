@@ -14,11 +14,57 @@ Install these on the computer that will run the application:
 
 No MySQL installation, database account, frontend development server, or additional global npm packages are needed. `better-sqlite3` is a native Node module; on most supported systems npm installs its prebuilt binary. If npm reports that it cannot find a prebuilt binary and tries to compile it, install the platform's C/C++ build tools and retry `npm install`.
 
-## Deploying on Vercel
+## Deploy to Cloudflare
 
-The repository includes a Vercel Express entry point (`index.js`), `vercel.json`, and a build script that copies the existing frontend into Vercel's static `public/` output. In the Vercel project settings, set the **Root Directory** to the project root (the folder containing this README, `index.js`, and `vercel.json`), not `backend/`. Commit and push these files, then redeploy from Vercel or let its Git integration deploy the new commit. Set `ADMIN_USER` and a strong `ADMIN_PASSWORD` in the Vercel project's Environment Variables before redeploying.
+The Cloudflare setup keeps the HTML/CSS/vanilla JavaScript frontend and uses a Cloudflare Worker running the existing Express-style API, D1 for persistent relational data, and R2 for persistent crop photos. D1 is SQLite-compatible, but the Worker API uses D1's asynchronous API; it cannot run the local `better-sqlite3` native driver. The local Express + SQLite run instructions above remain unchanged.
 
-**Vercel persistence limitation:** Vercel Functions only have writable temporary storage. On Vercel, Fieldfare places SQLite data and uploaded photos under `/tmp/fieldfare` so requests do not fail trying to write into the read-only deployment. This temporary data can disappear when the function is recreated and is not shared reliably between function instances. Use Vercel for a public preview/demo with placeholder listings; do not rely on it to retain user accounts, listings, orders, or uploads. Durable application data requires connecting a persistent database and file store and adapting the backend to use them.
+### One-time setup
+
+Install the root Cloudflare dependencies and authenticate Wrangler:
+
+```sh
+npm install
+npx wrangler login
+npx wrangler d1 create fieldfare
+npx wrangler r2 bucket create fieldfare-uploads
+```
+
+Copy the D1 `database_id` printed by the create command into `wrangler.jsonc` under the `DB` binding (replace the all-zero placeholder). Keep the binding name `DB` and the bucket name `fieldfare-uploads` as configured.
+
+Apply the initial schema and sample placeholder listings, then set the administrator secrets:
+
+```sh
+npx wrangler d1 migrations apply fieldfare --remote
+npx wrangler secret put ADMIN_PASSWORD
+npx wrangler secret put ADMIN_TOKEN_SECRET
+```
+
+Enter a strong admin password and a separate long random token-signing secret when prompted. `ADMIN_USER` is `admin` by default in `wrangler.jsonc`.
+
+### Build, preview, deploy
+
+```sh
+npx wrangler d1 migrations apply fieldfare --local
+npm run cf:dev
+```
+
+Wrangler starts a local Cloudflare preview, usually at `http://localhost:8787`. The preview uses a local D1 database initialized by the first command.
+
+When the preview works, deploy with:
+
+```sh
+npm run cf:deploy
+```
+
+Wrangler prints the public `workers.dev` URL. The Worker serves API requests and Cloudflare serves the built frontend assets. `/api/health` checks the Worker and D1 connection.
+
+### Cloudflare free usage and data notes
+
+- D1's Workers Free allowance currently includes 5 GB total database storage, 5 million rows read per day, and 100,000 rows written per day. If a daily D1 limit is reached, D1 queries fail until the daily reset; they do not silently continue on the free plan. [D1 pricing and free limits](https://developers.cloudflare.com/d1/platform/pricing/)
+- Workers Free currently includes 100,000 requests per day. [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)
+- R2 Standard currently includes 10 GB-month storage, 1 million Class A operations, and 10 million Class B operations monthly; internet egress is free. Usage beyond included amounts can be billed, so monitor the Cloudflare dashboard to keep the project at ₹0. [R2 pricing](https://developers.cloudflare.com/r2/pricing/)
+- The initial D1 migration creates the tables and placeholder marketplace listings. It does not automatically copy existing users, farmer listings, orders, or photos from `backend/database/fieldfare.db` or `backend/uploads/`. The local database remains untouched; migrate records only if you want them online.
+- Cloudflare does not receive the local `.env` file. Set secrets with `wrangler secret put` or in the dashboard, and never commit credentials.
 
 ## Get the project
 

@@ -3,8 +3,6 @@ const path=require("node:path");
 const express=require("express");
 const {db,initializeSchema}=require("./config/database");
 const seedDatabase=require("./config/seedDatabase");
-const uploadDirectory=process.env.VERCEL?path.join("/tmp","fieldfare","uploads"):path.join(__dirname,"uploads");
-require("node:fs").mkdirSync(uploadDirectory,{recursive:true});
 const {getStats}=require("./controllers/helpers");
 const market=require("./controllers/marketController");
 const app=express(),projectRoot=path.join(__dirname,".."),port=Number(process.env.PORT||5000);
@@ -13,8 +11,7 @@ app.use(express.urlencoded({extended:true,limit:"1mb"}));
 app.use("/assets",express.static(path.join(projectRoot,"assets"),{maxAge:"1d"}));
 app.use("/css",express.static(path.join(projectRoot,"css"),{maxAge:"1d"}));
 app.use("/js",express.static(path.join(projectRoot,"js"),{maxAge:"1d"}));
-app.use("/uploads",express.static(uploadDirectory,{maxAge:"1d"}));
-app.use("/api/uploads",express.static(uploadDirectory,{maxAge:"1d"}));
+app.use("/uploads",express.static(path.join(__dirname,"uploads"),{maxAge:"1d"}));
 app.get("/",(req,res)=>res.sendFile(path.join(projectRoot,"index.html")));
 app.get("/api/health",(req,res)=>res.json({status:"ok",database:"connected"}));
 app.get("/api/bootstrap",market.bootstrap);
@@ -41,13 +38,11 @@ app.use((error,req,res,next)=>{
  const status=error.status||500;if(status>=500)console.error(error);
  res.status(status).json({error:status>=500?"The server could not complete that request.":error.message});
 });
-let initialized=false;
-function initialize(){if(initialized)return;initializeSchema();seedDatabase();initialized=true;}
-function start(){initialize();return app.listen(port,()=>console.log(`Fieldfare is available at http://localhost:${port}`));}
+function start(){initializeSchema();seedDatabase();return app.listen(port,()=>console.log(`Fieldfare is available at http://localhost:${port}`));}
 if(require.main===module){
  try{
   const server=start();
   for(const signal of ["SIGINT","SIGTERM"])process.once(signal,()=>server.close(()=>{db.pragma("wal_checkpoint(TRUNCATE)");db.close();}));
  }catch(error){console.error("Unable to start Fieldfare.");console.error(error.message);process.exitCode=1;}
 }
-module.exports={app,start,initialize};
+module.exports={app,start};

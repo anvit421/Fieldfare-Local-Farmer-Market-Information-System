@@ -2,13 +2,9 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const express = require("express");
 const multer = require("multer");
-const uploadDirectory = process.env.VERCEL
-  ? path.join("/tmp", "fieldfare", "uploads")
-  : path.join(__dirname, "..", "uploads");
-require("node:fs").mkdirSync(uploadDirectory, { recursive: true });
 
 const storage = multer.diskStorage({
-  destination: uploadDirectory,
+  destination: path.join(__dirname, "..", "uploads"),
   filename(req, file, done) {
     const extension = file.mimetype === "image/png" ? ".png" : file.mimetype === "image/webp" ? ".webp" : ".jpg";
     done(null, `${crypto.randomUUID()}${extension}`);
@@ -30,8 +26,7 @@ const upload = multer({
 const router = express.Router();
 router.post("/", upload.single("image"), (req, res) => {
   if (!req.file) return res.status(400).json({ error: "Choose an image to upload." });
-  const prefix = process.env.VERCEL ? "/api/uploads" : "/uploads";
-  res.status(201).json({ imageUrl: `${prefix}/${req.file.filename}` });
+  res.status(201).json({ imageUrl: `/uploads/${req.file.filename}` });
 });
 
 module.exports = router;
