@@ -29,7 +29,7 @@ npx wrangler d1 create fieldfare
 npx wrangler r2 bucket create fieldfare-uploads
 ```
 
-Copy the D1 `database_id` printed by the create command into `wrangler.jsonc` under the `DB` binding (replace the all-zero placeholder). Keep the binding name `DB` and the bucket name `fieldfare-uploads` as configured.
+Copy the D1 `database_id` printed by the create command into `wrangler.jsonc` under the `DB` binding (replace the all-zero placeholder). If the database already exists, find its ID in **Cloudflare Dashboard → Storage & databases → D1 SQL Database → fieldfare**. The ID must be the actual database ID from your account; a placeholder UUID causes deployment error 10181. Keep the binding name `DB` and the bucket name `fieldfare-uploads` as configured.
 
 Apply the initial schema and sample placeholder listings, then set the administrator secrets:
 
