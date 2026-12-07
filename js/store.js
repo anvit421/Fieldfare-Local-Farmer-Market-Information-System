@@ -1,13 +1,13 @@
 (function (global) {
   const KEYS = {
-    DB: "fieldfare_db",
     LANG: "fieldfare_lang",
-    SESSION: "fieldfare_session",
+    SESSION: "fieldfare_account_session",
     FILTERS: "fieldfare_filters",
-    PENDING_AUTH: "fieldfare_pending_auth",
     THEME: "fieldfare_theme",
   };
+  localStorage.removeItem("fieldfare_demo_role");
 
+  const API = "/api";
   const IMAGES = {
     hero: "assets/img/hero.jpg",
     farmer: "assets/img/farmer-mascot.png",
@@ -26,617 +26,271 @@
     chilli: "assets/img/chilli.jpg",
   };
 
-  const SEEDED_IMAGES = {
-    crop_tomatoes: IMAGES.tomatoes,
-    crop_spinach: IMAGES.spinach,
-    crop_potatoes: IMAGES.potatoes,
-    crop_onions: IMAGES.onions,
-    crop_beans: IMAGES.beans,
-    crop_mango: IMAGES.mango,
-    crop_banana: IMAGES.banana,
-    crop_ragi: IMAGES.ragi,
-    crop_toor: IMAGES.dal,
-    crop_cabbage: IMAGES.cabbage,
-    crop_chilli: IMAGES.chilli,
-  };
+  let db = null;
+  let marketplaceCrops = null;
+  let marketplaceRequest = 0;
+  let cartState = null;
+  let cartOwner = null;
+  let customerOrders = [];
+  let farmerOrders = [];
+  let lastCheckout = null;
 
-  function now() {
-    return new Date().toISOString();
-  }
-
-  function seed() {
-    const farmers = [
-      {
-        id: "farmer_ramesh",
-        name: "Ramesh Gowda",
-        phone: "9876543210",
-        role: "farmer",
-        village: "Hesaraghatta",
-        district: "Bengaluru Rural",
-        state: "Karnataka",
-        location: "Hesaraghatta, Bengaluru Rural",
-        preferredLanguage: "kn",
-        verificationStatus: "verified",
-        fruitsFarmerId: "KA-FRUITS-8821",
-        demo: true,
-        createdAt: now(),
-      },
-      {
-        id: "farmer_meena",
-        name: "Meena Devi",
-        phone: "9123456780",
-        role: "farmer",
-        village: "Hesaraghatta",
-        district: "Bengaluru Rural",
-        state: "Karnataka",
-        location: "Hesaraghatta, Bengaluru Rural",
-        preferredLanguage: "kn",
-        verificationStatus: "pending",
-        fruitsFarmerId: "",
-        demo: true,
-        createdAt: now(),
-      },
-      {
-        id: "farmer_anita",
-        name: "Anita Farms",
-        phone: "9000011122",
-        role: "farmer",
-        village: "Nelamangala",
-        district: "Bengaluru Rural",
-        state: "Karnataka",
-        location: "Nelamangala, Bengaluru Rural",
-        preferredLanguage: "en",
-        verificationStatus: "verified",
-        fruitsFarmerId: "KA-FRUITS-4410",
-        demo: true,
-        createdAt: now(),
-      },
-      {
-        id: "farmer_krishna",
-        name: "Krishna Murthy",
-        phone: "9845012345",
-        role: "farmer",
-        village: "Doddaballapur",
-        district: "Bengaluru Rural",
-        state: "Karnataka",
-        location: "Doddaballapur, Bengaluru Rural",
-        preferredLanguage: "kn",
-        verificationStatus: "verified",
-        fruitsFarmerId: "KA-FRUITS-2290",
-        demo: true,
-        createdAt: now(),
-      },
-      {
-        id: "farmer_lakshmi",
-        name: "Lakshmi N",
-        phone: "9988776655",
-        role: "farmer",
-        village: "Devanahalli",
-        district: "Bengaluru Rural",
-        state: "Karnataka",
-        location: "Devanahalli, Bengaluru Rural",
-        preferredLanguage: "hi",
-        verificationStatus: "verified",
-        fruitsFarmerId: "KA-FRUITS-7733",
-        demo: true,
-        createdAt: now(),
-      },
-      {
-        id: "farmer_demo",
-        name: "Demo Grower",
-        phone: "9000000001",
-        role: "farmer",
-        village: "Hesaraghatta",
-        district: "Bengaluru Rural",
-        state: "Karnataka",
-        location: "Hesaraghatta, Bengaluru Rural",
-        preferredLanguage: "en",
-        verificationStatus: "verified",
-        fruitsFarmerId: "KA-FRUITS-0000",
-        demo: true,
-        createdAt: now(),
-      },
-    ];
-
-    const consumers = [
-      {
-        id: "consumer_demo",
-        name: "Asha Rao",
-        phone: "9111122233",
-        role: "consumer",
-        location: "Bengaluru Rural",
-        preferredLanguage: "en",
-        demo: true,
-        createdAt: now(),
-      },
-    ];
-
-    const admin = [
-      {
-        id: "admin_1",
-        name: "Community Admin",
-        phone: "9999999999",
-        role: "admin",
-        username: "admin",
-        password: "fieldfare",
-        demo: true,
-      },
-    ];
-
-    const crops = [
-      {
-        id: "crop_tomatoes",
-        farmerId: "farmer_ramesh",
-        cropName: "Local tomatoes",
-        category: "vegetables",
-        price: 28,
-        unit: "kg",
-        quantity: 120,
-        quantityUnit: "kg",
-        availability: "available",
-        location: "Hesaraghatta, Bengaluru Rural",
-        distanceKm: 4,
-        description:
-          "Picked fresh from our farm in Hesaraghatta. Firm, ripe tomatoes, ideal for everyday cooking.",
-        harvestNote: "Farm pickup · 7:00 AM – 11:00 AM",
-        image: IMAGES.tomatoes,
-        approvalStatus: "approved",
-        flagged: false,
-        createdAt: now(),
-        updatedAt: now(),
-      },
-      {
-        id: "crop_spinach",
-        farmerId: "farmer_anita",
-        cropName: "Fresh spinach",
-        category: "vegetables",
-        price: 20,
-        unit: "bunch",
-        quantity: 40,
-        quantityUnit: "bunches",
-        availability: "available",
-        location: "Nelamangala, Bengaluru Rural",
-        distanceKm: 5,
-        description: "Leafy spinach harvested this morning. Best used the same day.",
-        harvestNote: "Farm pickup · 6:30 AM – 10:00 AM",
-        image: IMAGES.spinach,
-        approvalStatus: "approved",
-        flagged: false,
-        createdAt: now(),
-        updatedAt: now(),
-      },
-      {
-        id: "crop_potatoes",
-        farmerId: "farmer_krishna",
-        cropName: "Potatoes",
-        category: "vegetables",
-        price: 25,
-        unit: "kg",
-        quantity: 200,
-        quantityUnit: "kg",
-        availability: "available",
-        location: "Doddaballapur, Bengaluru Rural",
-        distanceKm: 8,
-        description: "Locally grown potatoes, good for boiling, frying and curries.",
-        harvestNote: "Farm pickup · 8:00 AM – 12:00 PM",
-        image: IMAGES.potatoes,
-        approvalStatus: "approved",
-        flagged: false,
-        createdAt: now(),
-        updatedAt: now(),
-      },
-      {
-        id: "crop_onions",
-        farmerId: "farmer_demo",
-        cropName: "Onions",
-        category: "vegetables",
-        price: 0,
-        unit: "kg",
-        quantity: 80,
-        quantityUnit: "kg",
-        availability: "available",
-        location: "Hesaraghatta, Bengaluru Rural",
-        distanceKm: 6,
-        description: "Demo listing with an invalid price for admin moderation.",
-        harvestNote: "Price needs correction",
-        image: IMAGES.onions,
-        approvalStatus: "flagged",
-        flagged: true,
-        flagReason: "incorrect_price",
-        createdAt: now(),
-        updatedAt: now(),
-      },
-      {
-        id: "crop_beans",
-        farmerId: "farmer_meena",
-        cropName: "French beans",
-        category: "vegetables",
-        price: 45,
-        unit: "kg",
-        quantity: 60,
-        quantityUnit: "kg",
-        availability: "available",
-        location: "Hesaraghatta, Bengaluru Rural",
-        distanceKm: 4,
-        description: "Tender French beans, freshly picked. Farm pickup, 7–11 AM.",
-        harvestNote: "Freshly picked. Farm pickup, 7–11 AM.",
-        image: IMAGES.beans,
-        approvalStatus: "pending",
-        flagged: false,
-        createdAt: now(),
-        updatedAt: now(),
-      },
-      {
-        id: "crop_mango",
-        farmerId: "farmer_lakshmi",
-        cropName: "Banganapalli mangoes",
-        category: "fruits",
-        price: 80,
-        unit: "kg",
-        quantity: 50,
-        quantityUnit: "kg",
-        availability: "available",
-        location: "Devanahalli, Bengaluru Rural",
-        distanceKm: 9,
-        description: "Sweet seasonal mangoes from Devanahalli orchards.",
-        harvestNote: "Farm pickup · 9:00 AM – 1:00 PM",
-        image: IMAGES.mango,
-        approvalStatus: "approved",
-        flagged: false,
-        createdAt: now(),
-        updatedAt: now(),
-      },
-      {
-        id: "crop_banana",
-        farmerId: "farmer_lakshmi",
-        cropName: "Yelakki bananas",
-        category: "fruits",
-        price: 40,
-        unit: "kg",
-        quantity: 70,
-        quantityUnit: "kg",
-        availability: "available",
-        location: "Devanahalli, Bengaluru Rural",
-        distanceKm: 9,
-        description: "Small sweet bananas, packed in bunches.",
-        harvestNote: "Farm pickup · 9:00 AM – 1:00 PM",
-        image: IMAGES.banana,
-        approvalStatus: "approved",
-        flagged: false,
-        createdAt: now(),
-        updatedAt: now(),
-      },
-      {
-        id: "crop_ragi",
-        farmerId: "farmer_krishna",
-        cropName: "Ragi",
-        category: "grains",
-        price: 55,
-        unit: "kg",
-        quantity: 150,
-        quantityUnit: "kg",
-        availability: "available",
-        location: "Doddaballapur, Bengaluru Rural",
-        distanceKm: 8,
-        description: "Cleaned finger millet from Doddaballapur.",
-        harvestNote: "Farm pickup · 8:00 AM – 12:00 PM",
-        image: IMAGES.ragi,
-        approvalStatus: "approved",
-        flagged: false,
-        createdAt: now(),
-        updatedAt: now(),
-      },
-      {
-        id: "crop_toor",
-        farmerId: "farmer_anita",
-        cropName: "Toor dal",
-        category: "pulses",
-        price: 120,
-        unit: "kg",
-        quantity: 40,
-        quantityUnit: "kg",
-        availability: "available",
-        location: "Nelamangala, Bengaluru Rural",
-        distanceKm: 5,
-        description: "Locally processed toor dal.",
-        harvestNote: "Farm pickup · 6:30 AM – 10:00 AM",
-        image: IMAGES.dal,
-        approvalStatus: "approved",
-        flagged: false,
-        createdAt: now(),
-        updatedAt: now(),
-      },
-      {
-        id: "crop_cabbage",
-        farmerId: "farmer_ramesh",
-        cropName: "Cabbage",
-        category: "vegetables",
-        price: 18,
-        unit: "kg",
-        quantity: 90,
-        quantityUnit: "kg",
-        availability: "available",
-        location: "Hesaraghatta, Bengaluru Rural",
-        distanceKm: 4,
-        description: "Compact cabbage heads, harvested this week.",
-        harvestNote: "Farm pickup · 7:00 AM – 11:00 AM",
-        image: IMAGES.cabbage,
-        approvalStatus: "approved",
-        flagged: false,
-        createdAt: now(),
-        updatedAt: now(),
-      },
-      {
-        id: "crop_chilli",
-        farmerId: "farmer_krishna",
-        cropName: "Green chillies",
-        category: "vegetables",
-        price: 48,
-        unit: "kg",
-        quantity: 25,
-        quantityUnit: "kg",
-        availability: "unavailable",
-        location: "Doddaballapur, Bengaluru Rural",
-        distanceKm: 8,
-        description: "Currently out until the next picking.",
-        harvestNote: "Next harvest in 3 days",
-        image: IMAGES.chilli,
-        approvalStatus: "approved",
-        flagged: false,
-        createdAt: now(),
-        updatedAt: now(),
-      },
-    ];
-
-    return {
-      users: [...farmers, ...consumers, ...admin],
-      crops,
-      marketInfo: {
-        region: "Bengaluru Rural",
-        radiusKm: 10,
-        notice: "Direct farm pickup · Arrange payment directly with the grower.",
-      },
-      images: IMAGES,
-      version: 2,
-    };
-  }
-
-  function readDb() {
-    const raw = localStorage.getItem(KEYS.DB);
-    if (!raw) {
-      const data = seed();
-      localStorage.setItem(KEYS.DB, JSON.stringify(data));
-      return data;
+  async function request(path, options = {}) {
+    const headers = { ...(options.headers || {}) };
+    const session = Store.getSession();
+    if (!(options.body instanceof FormData)) headers["Content-Type"] = "application/json";
+    if (session && session.token) headers.Authorization = `Bearer ${session.token}`;
+    const response = await fetch(`${API}${path}`, {
+      ...options,
+      headers,
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (response.status === 401 && session && session.role === "admin" && path !== "/admin/login") {
+        localStorage.removeItem(KEYS.SESSION);
+        if (location.hash.startsWith("#/admin")) location.hash = "#/login/admin";
+      }
+      const error = new Error(result.error || "The server could not complete that request.");
+      error.status = response.status;
+      throw error;
     }
-    try {
-      const db = JSON.parse(raw);
-      let dirty = false;
-      if (db.version !== 2) {
-        db.images = IMAGES;
-        (db.crops || []).forEach((c) => {
-          if (SEEDED_IMAGES[c.id]) c.image = SEEDED_IMAGES[c.id];
-          if (c.image && String(c.image).indexOf("unsplash") !== -1) {
-            c.image = IMAGES.beans;
-          }
-        });
-        db.version = 2;
-        dirty = true;
-      }
-      if (!db.marketInfo) {
-        db.marketInfo = {
-          region: "Bengaluru Rural",
-          radiusKm: 10,
-          notice: "Direct farm pickup · Arrange payment directly with the grower.",
-        };
-        dirty = true;
-      }
-      if (dirty) {
-        localStorage.setItem(KEYS.DB, JSON.stringify(db));
-      }
-      return db;
-    } catch (e) {
-      const data = seed();
-      localStorage.setItem(KEYS.DB, JSON.stringify(data));
-      return data;
-    }
+    return result;
   }
 
-  function writeDb(db) {
-    localStorage.setItem(KEYS.DB, JSON.stringify(db));
+  async function refresh() {
+    db = await request("/bootstrap");
+    const savedSession = Store.getSession();
+    const savedUser = savedSession && db.users.find((user) => user.id === savedSession.userId);
+    if (savedSession && savedSession.role === "admin" && savedSession.token) {
+      try { await request("/admin/session"); }
+      catch (_) { localStorage.removeItem(KEYS.SESSION); }
+    } else if (savedSession && (!savedUser || savedUser.demoAccount)) {
+      localStorage.removeItem(KEYS.SESSION);
+    }
+    db.images = IMAGES;
+    marketplaceCrops = null;
+    marketplaceRequest += 1;
+    if (savedSession && savedSession.role === "consumer" && savedUser) await Store.loadCart(savedSession.userId);
+    else { cartState = null; cartOwner = null; }
     return db;
   }
 
+  function rows() {
+      return db || { users: [], crops: [], placeholders: [], marketInfo: { region: "Bengaluru Rural", radiusKm: 10, notice: "" }, stats: {} };
+  }
+
   function uid(prefix) {
-    return prefix + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    const value = global.crypto && global.crypto.randomUUID
+      ? global.crypto.randomUUID()
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    return `${prefix}_${value}`;
+  }
+
+  async function uploadDataUrl(imageData) {
+    if (!imageData || !imageData.startsWith("data:")) return imageData;
+    const [header, encoded] = imageData.split(",");
+    const mime = (header.match(/data:([^;]+)/) || [])[1] || "image/jpeg";
+    const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+    const form = new FormData();
+    form.append("image", new Blob([bytes], { type: mime }), `crop.${mime.split("/")[1] || "jpg"}`);
+    return (await request("/uploads", { method: "POST", body: form })).imageUrl;
   }
 
   const Store = {
     KEYS,
     IMAGES,
-    seed,
     uid,
-    getDb: readDb,
-    saveDb: writeDb,
-    reset() {
-      localStorage.removeItem(KEYS.DB);
-      localStorage.removeItem(KEYS.LANG);
-      localStorage.removeItem(KEYS.SESSION);
-      localStorage.removeItem(KEYS.FILTERS);
-      localStorage.removeItem(KEYS.PENDING_AUTH);
-      return readDb();
+    init: refresh,
+    refresh,
+    isReady: () => Boolean(db),
+    getDb: rows,
+    async searchCrops(filters = {}) {
+      const requestId = ++marketplaceRequest;
+      const query = new URLSearchParams();
+      if (filters.q) query.set("q", filters.q);
+      if (filters.category && filters.category !== "all") query.set("category", filters.category);
+      if (filters.location && filters.location !== "all") query.set("location", filters.location);
+      if (filters.priceMax != null) query.set("maxPrice", filters.priceMax);
+      if (filters.priceMin) query.set("minPrice", filters.priceMin);
+      if (filters.distance && filters.distance < 50) query.set("distance", filters.distance);
+      if (filters.availableOnly) query.set("availableOnly", "1");
+      if (filters.sort) query.set("sort", filters.sort);
+      const result = await request(`/crops?${query.toString()}`);
+      if (requestId === marketplaceRequest) marketplaceCrops = result.crops;
+      return result.crops;
     },
-    getLang() {
-      return localStorage.getItem(KEYS.LANG);
-    },
-    setLang(lang) {
-      localStorage.setItem(KEYS.LANG, lang);
-    },
-    getTheme() {
-      return localStorage.getItem(KEYS.THEME) || "light";
-    },
-    setTheme(theme) {
-      localStorage.setItem(KEYS.THEME, theme);
-    },
+    getLang: () => localStorage.getItem(KEYS.LANG),
+    setLang: (lang) => localStorage.setItem(KEYS.LANG, lang),
+    getTheme: () => localStorage.getItem(KEYS.THEME) || "light",
+    setTheme: (theme) => localStorage.setItem(KEYS.THEME, theme),
     getSession() {
       const raw = localStorage.getItem(KEYS.SESSION);
-      return raw ? JSON.parse(raw) : null;
+      if (!raw) return null;
+      try { return JSON.parse(raw); } catch (_) { return null; }
     },
     setSession(session) {
+      const current = Store.getSession();
+      if (!session || !current || session.userId !== current.userId || session.role !== current.role) {
+        cartState = null;
+        cartOwner = null;
+        customerOrders = [];
+        farmerOrders = [];
+      }
       if (!session) localStorage.removeItem(KEYS.SESSION);
       else localStorage.setItem(KEYS.SESSION, JSON.stringify(session));
     },
+    async loadCart(customerId) {
+      const result = await request(`/orders/cart/${encodeURIComponent(customerId)}`);
+      cartState = result.cart;
+      cartOwner = customerId;
+      return cartState;
+    },
+    getCart: () => cartState || { cartId: null, items: [], subtotal: 0 },
+    hasCartFor: (customerId) => cartOwner === customerId && cartState !== null,
+    async addCartItem(customerId, cropId, quantity) {
+      const result = await request(`/orders/cart/${encodeURIComponent(customerId)}/items`, {
+        method: "POST", body: JSON.stringify({ cropId, quantity }),
+      });
+      cartState = result.cart;
+      cartOwner = customerId;
+      return cartState;
+    },
+    async updateCartItem(customerId, cropId, quantity) {
+      const result = await request(`/orders/cart/${encodeURIComponent(customerId)}/items/${encodeURIComponent(cropId)}`, {
+        method: "PUT", body: JSON.stringify({ quantity }),
+      });
+      cartState = result.cart;
+      return cartState;
+    },
+    async removeCartItem(customerId, cropId) {
+      const result = await request(`/orders/cart/${encodeURIComponent(customerId)}/items/${encodeURIComponent(cropId)}`, { method: "DELETE" });
+      cartState = result.cart;
+      return cartState;
+    },
+    async placeOrder(details) {
+      const result = await request("/orders/checkout", { method: "POST", body: JSON.stringify(details) });
+      cartState = { cartId: cartState && cartState.cartId, items: [], subtotal: 0 };
+      lastCheckout = result;
+      return result;
+    },
+    async loadCheckout(customerId, checkoutId) {
+      const result = await request(`/orders/customer/${encodeURIComponent(customerId)}/checkout/${encodeURIComponent(checkoutId)}`);
+      lastCheckout = { checkoutId, orders: result.orders };
+      return lastCheckout;
+    },
+    getLastCheckout: () => lastCheckout,
+    async loadCustomerOrders(customerId) {
+      const result = await request(`/orders/customer/${encodeURIComponent(customerId)}`);
+      customerOrders = result.orders;
+      return customerOrders;
+    },
+    getCustomerOrders: () => customerOrders,
+    async cancelOrder(orderId, customerId) {
+      const result = await request(`/orders/${encodeURIComponent(orderId)}/cancel`, { method: "PUT", body: JSON.stringify({ customerId }) });
+      customerOrders = customerOrders.map((order) => order.id === orderId ? result.order : order);
+      await Store.loadCustomerOrders(customerId);
+      return result.order;
+    },
+    async loadFarmerOrders(farmerId) {
+      const result = await request(`/orders/farmer/${encodeURIComponent(farmerId)}`);
+      farmerOrders = result.orders;
+      return farmerOrders;
+    },
+    getFarmerOrders: () => farmerOrders,
+    async updateOrderStatus(orderId, farmerId, status) {
+      const result = await request(`/orders/${encodeURIComponent(orderId)}/status`, { method: "PUT", body: JSON.stringify({ farmerId, status }) });
+      farmerOrders = farmerOrders.map((order) => order.id === orderId ? result.order : order);
+      await Store.loadFarmerOrders(farmerId);
+      return result.order;
+    },
+    async loginAdmin(userId, password) {
+      const result = await request("/admin/login", {
+        method: "POST",
+        body: JSON.stringify({ userId, password }),
+      });
+      Store.setSession({ role: "admin", userId: result.admin.id, name: result.admin.name, token: result.token });
+      return result.admin;
+    },
+    async logoutAdmin() {
+      const session = Store.getSession();
+      if (session && session.role === "admin" && session.token) {
+        try { await request("/admin/session", { method: "DELETE" }); } catch (_) {}
+      }
+    },
     getFilters() {
-      const raw = localStorage.getItem(KEYS.FILTERS);
-      if (!raw) {
-        return {
-          q: "",
-          category: "all",
-          location: "all",
-          distance: 50,
-          priceMin: 0,
-          priceMax: 200,
-          availableOnly: false,
-        };
-      }
       try {
-        return JSON.parse(raw);
-      } catch (e) {
-        return {
-          q: "",
-          category: "all",
-          location: "all",
-          distance: 50,
-          priceMin: 0,
-          priceMax: 200,
-          availableOnly: false,
+        return JSON.parse(localStorage.getItem(KEYS.FILTERS)) || {
+          q: "", category: "all", location: "all", distance: 50, priceMin: 0, priceMax: 200, availableOnly: false,
         };
+      } catch (_) {
+        return { q: "", category: "all", location: "all", distance: 50, priceMin: 0, priceMax: 200, availableOnly: false };
       }
     },
-    setFilters(filters) {
-      localStorage.setItem(KEYS.FILTERS, JSON.stringify(filters));
+    setFilters(filters) { localStorage.setItem(KEYS.FILTERS, JSON.stringify(filters)); },
+    getMarketInfo: () => rows().marketInfo,
+    async setMarketInfo(info) {
+      await request("/market-info", { method: "PUT", body: JSON.stringify(info) });
+      await refresh();
+      return rows().marketInfo;
     },
-    getPendingAuth() {
-      const raw = localStorage.getItem(KEYS.PENDING_AUTH);
-      if (!raw) return null;
-      try {
-        return JSON.parse(raw);
-      } catch (e) {
-        return null;
-      }
-    },
-    setPendingAuth(data) {
-      if (!data) localStorage.removeItem(KEYS.PENDING_AUTH);
-      else localStorage.setItem(KEYS.PENDING_AUTH, JSON.stringify(data));
-    },
-    getMarketInfo() {
-      return readDb().marketInfo;
-    },
-    setMarketInfo(info) {
-      const db = readDb();
-      db.marketInfo = Object.assign({}, db.marketInfo || {}, info);
-      writeDb(db);
-      return db.marketInfo;
-    },
-    suspiciousReason(c) {
-      if (!c) return null;
-      if (Number.isNaN(Number(c.price)) || Number(c.price) <= 0) return "invalid_price";
-      if (
-        Number.isNaN(Number(c.quantity)) ||
-        Number(c.quantity) < 0 ||
-        (c.availability === "available" && Number(c.quantity) <= 0)
-      ) {
-        return "invalid_quantity";
-      }
-      if (!String(c.cropName || "").trim() || !String(c.location || "").trim() || !c.category) {
-        return "missing_info";
-      }
+    suspiciousReason(crop) {
+      if (!crop) return null;
+      if (Number.isNaN(Number(crop.price)) || Number(crop.price) <= 0) return "invalid_price";
+      if (Number.isNaN(Number(crop.quantity)) || Number(crop.quantity) < 0 || (crop.availability === "available" && Number(crop.quantity) <= 0)) return "invalid_quantity";
+      if (!String(crop.cropName || "").trim() || !String(crop.location || "").trim() || !crop.category) return "missing_info";
       return null;
     },
-    users() {
-      return readDb().users;
-    },
-    crops() {
-      return readDb().crops.filter((c) => c.approvalStatus !== "removed");
-    },
-    allCrops() {
-      return readDb().crops;
+    users: () => rows().users,
+    crops: () => rows().crops.filter((crop) => crop.approvalStatus !== "removed"),
+    allCrops: () => rows().crops,
+    publicCrops() {
+      if (marketplaceCrops) return marketplaceCrops;
+      const users = rows().users;
+      const realCrops = rows().crops.filter((crop) => {
+        const farmer = users.find((user) => user.id === crop.farmerId);
+        return crop.approvalStatus === "approved" && farmer && farmer.verificationStatus === "verified";
+      });
+      const placeholders = rows().placeholders || [];
+      return [...realCrops, ...placeholders];
     },
     userById(id) {
-      return readDb().users.find((u) => u.id === id);
+      const user = rows().users.find((entry) => entry.id === id);
+      if (user) return user;
+      const current = Store.getSession();
+      return id === "system_admin" && current && current.role === "admin"
+        ? { id, name: current.name || "Administrator", role: "admin", phone: "", preferredLanguage: "en" }
+        : null;
     },
-    farmerByFruits(id) {
-      const v = String(id || "").trim().toUpperCase();
-      return readDb().users.find(
-        (u) => u.role === "farmer" && String(u.fruitsFarmerId || "").toUpperCase() === v
-      );
+    cropById: (id) => rows().crops.find((crop) => crop.id === id) || (rows().placeholders || []).find((crop) => crop.id === id),
+    cropsByFarmer: (farmerId) => rows().crops.filter((crop) => crop.farmerId === farmerId && crop.approvalStatus !== "removed"),
+    async upsertUser(user) {
+      const exists = rows().users.some((entry) => entry.id === user.id);
+      const route = exists ? `/users/${encodeURIComponent(user.id)}` : "/users";
+      const result = await request(route, { method: exists ? "PUT" : "POST", body: JSON.stringify(user) });
+      await refresh();
+      return result.user;
     },
-    userByPhone(phone, role) {
-      const p = String(phone || "").replace(/\D/g, "").slice(-10);
-      return readDb().users.find((u) => {
-        const up = String(u.phone || "").replace(/\D/g, "").slice(-10);
-        return up === p && (!role || u.role === role);
-      });
+    async upsertCrop(crop) {
+      const exists = rows().crops.some((entry) => entry.id === crop.id);
+      const toSave = { ...crop, image: await uploadDataUrl(crop.image) };
+      const route = exists ? `/crops/${encodeURIComponent(crop.id)}` : "/crops";
+      const result = await request(route, { method: exists ? "PUT" : "POST", body: JSON.stringify(toSave) });
+      await refresh();
+      return result.crop;
     },
-    cropById(id) {
-      return readDb().crops.find((c) => c.id === id);
+    async removeCrop(id) {
+      await request(`/crops/${encodeURIComponent(id)}`, { method: "DELETE" });
+      await refresh();
     },
-    cropsByFarmer(farmerId) {
-      return readDb().crops.filter(
-        (c) => c.farmerId === farmerId && c.approvalStatus !== "removed"
-      );
+    async reviewFarmer(id, approved) {
+      await request(`/admin/farmers/${encodeURIComponent(id)}/${approved ? "approve" : "reject"}`, { method: "PUT" });
+      await refresh();
     },
-    publicCrops() {
-      const db = readDb();
-      return db.crops.filter((c) => {
-        if (c.approvalStatus !== "approved") return false;
-        const farmer = db.users.find((u) => u.id === c.farmerId);
-        return farmer && farmer.verificationStatus === "verified";
-      });
+    async reviewCrop(id, approved) {
+      await request(`/admin/crops/${encodeURIComponent(id)}/${approved ? "approve" : "reject"}`, { method: "PUT" });
+      await refresh();
     },
-    upsertUser(user) {
-      const db = readDb();
-      const i = db.users.findIndex((u) => u.id === user.id);
-      if (i >= 0) db.users[i] = user;
-      else db.users.push(user);
-      writeDb(db);
-      return user;
-    },
-    upsertCrop(crop) {
-      const db = readDb();
-      const i = db.crops.findIndex((c) => c.id === crop.id);
-      crop.updatedAt = now();
-      if (i >= 0) db.crops[i] = crop;
-      else db.crops.push(crop);
-      writeDb(db);
-      return crop;
-    },
-    removeCrop(id) {
-      const db = readDb();
-      const crop = db.crops.find((c) => c.id === id);
-      if (crop) {
-        crop.approvalStatus = "removed";
-        crop.updatedAt = now();
-      }
-      writeDb(db);
-    },
-    stats() {
-      const db = readDb();
-      const farmers = db.users.filter((u) => u.role === "farmer");
-      const crops = db.crops.filter((c) => c.approvalStatus !== "removed");
-      return {
-        farmers: farmers.length,
-        pendingFarmers: farmers.filter((f) => f.verificationStatus === "pending").length,
-        approvedFarmers: farmers.filter((f) => f.verificationStatus === "verified").length,
-        listings: crops.length,
-        pendingListings: crops.filter((c) => c.approvalStatus === "pending").length,
-        flaggedListings: crops.filter(
-          (c) =>
-            c.approvalStatus === "flagged" ||
-            c.flagged ||
-            Boolean(Store.suspiciousReason(c))
-        ).length,
-      };
-    },
+    stats: () => rows().stats || {},
   };
 
   global.Store = Store;

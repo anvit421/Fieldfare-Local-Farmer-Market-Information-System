@@ -1,9 +1,11 @@
 (function () {
   const app = document.getElementById("app");
-  const DEMO_OTP = "123456";
   let lastBrowseRoute = "#/market";
   let flashMessage = "";
   let languageChosenThisLoad = false;
+  let backendError = null;
+  let renderRequest = 0;
+  let cropCameraStream = null;
 
   function setFlash(msg) {
     flashMessage = msg || "";
@@ -66,7 +68,7 @@
   }
 
   function farmerOf(crop) {
-    return Store.userById(crop.farmerId);
+    return crop && (crop.farmer || Store.userById(crop.farmerId));
   }
 
   function statusLabel(st) {
@@ -81,6 +83,21 @@
     const label =
       u === "bunch" || u === "bunches" ? t("unitBunches") : I18n.unitLabel(lang(), u);
     return crop.quantity + " " + label;
+  }
+
+  function formatMoney(value) {
+    return "₹" + Number(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function localDateValue() {
+    const date = new Date();
+    date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+    return date.toISOString().slice(0, 10);
+  }
+
+  function orderStatusLabel(status) {
+    const keys = { pending: "orderPending", accepted: "orderAccepted", ready_for_pickup: "orderReady", completed: "orderCompleted", cancelled: "orderCancelled" };
+    return t(keys[status] || "orderPending");
   }
 
   function distanceText(km) {
@@ -190,7 +207,10 @@
           : t("navMarket");
     return `
       <div class="profile-wrap">
-        <button type="button" class="profile-avatar" data-action="toggle-profile" aria-label="${escapeHtml(t("openProfileMenu"))}" title="${escapeHtml(user.name)}">${escapeHtml(userInitials(user))}</button>
+        <button type="button" class="account-trigger" data-action="toggle-profile" aria-label="${escapeHtml(t("openProfileMenu"))}" title="${escapeHtml(user.name)}">
+          <span class="profile-avatar">${escapeHtml(userInitials(user))}</span>
+          <span class="account-trigger-label"><strong>${escapeHtml(user.name)}</strong><small>${escapeHtml(roleLabel)} · ${t("switchAccount")}</small></span>
+        </button>
         <div class="profile-menu" id="profileMenu">
           <div class="profile-menu-head">
             <strong>${escapeHtml(user.name)}</strong>
@@ -198,7 +218,8 @@
           </div>
           <a href="${profileHref}">${t("checkProfile")}</a>
           <a href="${dashHref}">${dashLabel}</a>
-          <a href="#/login">${t("switchAccount")}</a>
+          ${user.role === "consumer" ? `<a href="#/orders">${t("orderHistory")}</a>` : ""}
+          <a href="#/accounts">${t("switchAccount")}</a>
           <button type="button" class="profile-logout-btn" data-action="logout">${t("logout")}</button>
         </div>
       </div>`;
@@ -207,6 +228,7 @@
   function nav(active) {
     const s = session();
     const role = s && s.role;
+    const cartCount = role === "consumer" ? Store.getCart().items.reduce((total, item) => total + Number(item.quantity), 0) : 0;
     const sellHref = role === "farmer" ? "#/farmer" : "#/sell";
     return `
       <header class="topnav">
@@ -215,6 +237,7 @@
           <nav class="nav-links">
             <a class="${active === "market" ? "active" : ""}" href="${session() ? "#/market" : "#/login/consumer/mobile"}">${t("navMarket")}</a>
             <a class="${active === "farmer" ? "active" : ""}" href="${sellHref}">${t("navSell")}</a>
+            ${role === "consumer" ? `<a class="${active === "cart" ? "active" : ""}" href="#/cart">${t("cart")} (${cartCount})</a>` : ""}
           </nav>
           <div class="nav-spacer"></div>
           <div class="nav-meta">
@@ -247,36 +270,57 @@
             <img class="footer-farmer" src="${Store.IMAGES.farmer}" alt="" aria-hidden="true">
             <span><strong>${t("brand")}</strong> · ${t("footerTag")}</span>
           </div>
-          <div><button type="button" data-action="reset-demo">${t("resetDemo")}</button>
-            ${session() ? ` · <button type="button" data-action="logout">${t("logout")}</button>` : ""}
-          </div>
         </div>
       </footer>`;
   }
 
   function mobileNav(mode) {
     const s = session();
+    if (mode === "consumer" && s && s.role === "consumer") {
+      return `
+        <nav class="mobile-nav">
+          <a href="#/market">${t("navMarket")}</a>
+          <a href="#/cart">${t("cart")}</a>
+          <a href="#/orders">${t("orderHistory")}</a>
+        </nav>`;
+    }
+    if (mode === "farmer" && !s) {
+      return `
+        <nav class="mobile-nav">
+          <a href="#/login/farmer/mobile">${t("mobileLogin")}</a>
+          <a href="#/login/farmer/fruits">${t("fruitsLogin")}</a>
+          <a href="#/accounts">${t("switchAccount")}</a>
+        </nav>`;
+    }
     if (mode === "farmer" || (s && s.role === "farmer" && mode !== "consumer")) {
       return `
         <nav class="mobile-nav">
           <a href="#/farmer">${t("navMyCrops")}</a>
           <a href="#/farmer/add">${t("addCropNav")}</a>
-          <a href="#/login">${t("navSwitch")}</a>
+          <a href="#/accounts">${t("switchAccount")}</a>
         </nav>`;
     }
     if (mode === "admin" || (s && s.role === "admin" && mode !== "consumer")) {
+      if (!s || s.role !== "admin") {
+        return `
+          <nav class="mobile-nav">
+            <a href="#/login/admin">${t("adminLogin")}</a>
+            <a href="#/market">${t("navMarket")}</a>
+            <a href="#/accounts">${t("switchAccount")}</a>
+          </nav>`;
+      }
       return `
         <nav class="mobile-nav">
           <a href="#/admin">${t("review")}</a>
           <a href="#/market">${t("navMarket")}</a>
-          <a href="#/login">${t("navSwitch")}</a>
+          <a href="#/accounts">${t("switchAccount")}</a>
         </nav>`;
     }
     return `
       <nav class="mobile-nav">
         <a href="${s ? "#/market" : "#/login/consumer/mobile"}">${t("navMarket")}</a>
         <a href="#/sell">${t("navSell")}</a>
-        <a href="${s ? (s.role === "consumer" ? "#/consumer/profile" : "#/login") : "#/login"}">${s && s.role === "consumer" ? t("checkProfile") : t("navLogin")}</a>
+        <a href="${s && s.role === "consumer" ? "#/consumer/profile" : "#/accounts"}">${s && s.role === "consumer" ? t("checkProfile") : t("switchAccount")}</a>
       </nav>`;
   }
 
@@ -298,6 +342,9 @@
   function cropCard(c, compact) {
     const farmer = farmerOf(c);
     const price = I18n.formatPrice(lang(), c.price, c.unit);
+    const addToCart = session() && session().role === "consumer" && farmer && !farmer.placeholder && c.availability === "available"
+      ? `<button class="btn-outline" type="button" data-action="add-to-cart" data-id="${escapeHtml(c.id)}">${t("addToCart")}</button>`
+      : "";
     if (compact) {
       return `
         <article class="inline-card">
@@ -307,7 +354,7 @@
             <h3 style="font-family:var(--serif);font-size:22px">${escapeHtml(c.cropName)}</h3>
             <div class="tiny">${escapeHtml(farmer ? farmer.name : "")} · ${escapeHtml((c.location || "").split(",")[0])} · ${distanceText(c.distanceKm)}</div>
             <div class="price" style="font-size:22px">${price} · <span class="tiny">${formatQty(c)} ${t("qtyAvailable")}</span></div>
-            <a class="btn-ghost" href="#/crop/${c.id}">${t("viewCrop")} →</a>
+            <div class="btn-row"><a class="btn-ghost" href="#/crop/${c.id}">${t("viewCrop")} →</a>${addToCart}</div>
           </div>
         </article>`;
     }
@@ -320,7 +367,7 @@
           <h3>${escapeHtml(c.cropName)}</h3>
           <div class="price">${price}</div>
           <div class="tiny">${formatQty(c)} ${t("qtyAvailable")}</div>
-          <div style="margin-top:10px"><a class="btn-ghost" href="#/crop/${c.id}">${t("viewCrop")} →</a></div>
+          <div class="btn-row" style="margin-top:10px"><a class="btn-ghost" href="#/crop/${c.id}">${t("viewCrop")} →</a>${addToCart}</div>
         </div>
       </article>`;
   }
@@ -450,7 +497,7 @@
         <strong>${t("straightSource")}</strong>
         <span class="muted">${escapeHtml(marketInfo && marketInfo.notice ? marketInfo.notice : t("checkAvail"))}</span>
       </div>
-      <p class="tiny" style="margin-top:12px">${t("sampleMarket")}</p>`,
+      <p class="tiny" style="margin-top:12px">${t("marketUpdated")}</p>`,
       { active: "market", mobile: "consumer" }
     );
   }
@@ -505,6 +552,12 @@
             <option value="40" ${priceMax === 40 ? "selected" : ""}>₹0 – ₹40</option>
             <option value="80" ${priceMax === 80 ? "selected" : ""}>₹0 – ₹80</option>
             <option value="120" ${priceMax === 120 ? "selected" : ""}>₹0 – ₹120</option>
+          </select>
+          <label>${t("sortByPrice")}</label>
+          <select name="sort">
+            <option value="">${t("sortByPrice")}</option>
+            <option value="price-asc" ${f.sort === "price-asc" ? "selected" : ""}>${t("priceLowToHigh")}</option>
+            <option value="price-desc" ${f.sort === "price-desc" ? "selected" : ""}>${t("priceHighToLow")}</option>
           </select>
           <label class="check"><input type="checkbox" name="availableOnly" ${f.availableOnly ? "checked" : ""}>
             <span><strong>${t("availableOnly")}</strong><br><span class="tiny">${t("availableOnlyHint")}</span></span>
@@ -590,11 +643,12 @@
           </div>
           <p>${escapeHtml(c.description || "")}</p>
           <div class="card sage" style="margin:18px 0">
-            <strong>${escapeHtml(farmer ? farmer.name : "")} · ${verified ? t("verified") : t("pending")}</strong>
+            <strong>${escapeHtml(farmer ? farmer.name : "")} · ${farmer && farmer.placeholder ? t("placeholderListing") : verified ? t("verified") : t("pending")}</strong>
             <div class="tiny">${escapeHtml(c.location)} · ${distanceText(c.distanceKm)}</div>
             <div>${escapeHtml(c.harvestNote || t("dailyPickup"))}</div>
           </div>
           <a class="btn block" href="#/contact/${farmer ? farmer.id : ""}?crop=${c.id}">${t("viewFarmer")} →</a>
+          ${session() && session().role === "consumer" && farmer && !farmer.placeholder && c.availability === "available" ? `<button class="btn block" style="margin-top:10px" type="button" data-action="add-to-cart" data-id="${escapeHtml(c.id)}">${t("addToCart")}</button>` : ""}
           <div class="card sage" style="margin-top:16px">
             <h3>${t("directFarmer")}</h3>
             <p>${t("directFarmerBody")}</p>
@@ -607,8 +661,8 @@
   }
 
   function pageContact(farmerId, cropId) {
-    const farmer = Store.userById(farmerId);
     const crop = cropId ? Store.cropById(cropId) : Store.cropsByFarmer(farmerId)[0];
+    const farmer = crop ? farmerOf(crop) : Store.userById(farmerId);
     if (!farmer) {
       return layout(
         `<a class="back" href="#/market">← ${t("backMarket")}</a><div class="empty">${t("noResults")}</div>`,
@@ -626,13 +680,13 @@
       <div class="split" style="margin-top:22px">
         <div class="card">
           <h2>${escapeHtml(farmer.name)}</h2>
-          <p class="muted">${verified ? t("verifiedFarmer") : t("pendingFarmer")} · ${escapeHtml(farmer.location || farmer.village)}</p>
+          <p class="muted">${farmer.placeholder ? t("placeholderListing") : verified ? t("verifiedFarmer") : t("pendingFarmer")} · ${escapeHtml(farmer.location || farmer.village)}</p>
           <label>${t("phoneSample")}</label>
-          <input type="text" readonly value="+91 ${escapeHtml(farmer.phone)}">
+          <input type="text" readonly value="${farmer.phone ? "+91 " + escapeHtml(farmer.phone) : escapeHtml(t("notAvailable"))}">
           <label>${t("preferredLang")}</label>
           <input type="text" readonly value="${escapeHtml(farmer.preferredLanguage === "kn" ? t("langKnEn") : I18n.langName(farmer.preferredLanguage, lang()))}">
           <p class="tiny" style="margin-top:10px">${t("mentionCrop")} "${escapeHtml(crop ? crop.cropName : "")}" ${t("whenYouCall")}</p>
-          <a class="btn block" style="margin-top:14px" href="${tel}">${t("callFarmer")}</a>
+          ${farmer.phone ? `<a class="btn block" style="margin-top:14px" href="${tel}">${t("callFarmer")}</a>` : `<div class="sample-box" style="margin-top:14px">${t("placeholderContact")}</div>`}
         </div>
         <div>
           <div class="card sage">
@@ -643,10 +697,90 @@
           </div>
           <a class="btn block" style="margin-top:14px" href="#/market">${t("keepBrowsing")} →</a>
         </div>
-      </div>
-      <p class="tiny" style="margin-top:12px">${t("prototypePhone")}</p>`,
+      </div>`,
       { active: "market", mobile: "consumer" }
     );
+  }
+
+  function pageCart() {
+    if (!requireRole("consumer")) return "";
+    const cart = Store.getCart();
+    const invalid = cart.items.some((item) => !item.canPurchase);
+    const items = cart.items.map((item) => `
+      <article class="card cart-item">
+        <img src="${escapeHtml(item.image || Store.IMAGES.beans)}" alt="${escapeHtml(item.cropName)}">
+        <div class="cart-item-main">
+          <h3>${escapeHtml(item.cropName)}</h3>
+          <p class="tiny">${escapeHtml(item.farmerName)} · ${escapeHtml(item.pickupLocation)}</p>
+          <p>${formatMoney(item.unitPrice)} / ${I18n.unitLabel(lang(), item.unit)}</p>
+          ${item.canPurchase ? "" : `<p class="error-text">${t("stockChanged")}</p>`}
+        </div>
+        <div class="cart-quantity">
+          <button class="btn-outline" type="button" data-action="change-cart-quantity" data-id="${escapeHtml(item.cropId)}" data-delta="-1" aria-label="${t("decreaseQuantity")}">−</button>
+          <strong>${item.quantity}</strong>
+          <button class="btn-outline" type="button" data-action="change-cart-quantity" data-id="${escapeHtml(item.cropId)}" data-delta="1" aria-label="${t("increaseQuantity")}" ${Number(item.quantity) >= Number(item.stock) ? "disabled" : ""}>+</button>
+          <button class="btn-ghost" type="button" data-action="remove-cart-item" data-id="${escapeHtml(item.cropId)}">${t("remove")}</button>
+        </div>
+        <strong class="cart-line-total">${formatMoney(item.lineTotal)}</strong>
+      </article>`).join("");
+    return layout(`
+      <a class="back" href="#/market">← ${t("backMarket")}</a>
+      <p class="kicker">${t("cart")}</p><h1>${t("cartTitle")}</h1>
+      ${cart.items.length ? `<div class="cart-layout"><div>${items}</div><aside class="card cart-summary"><h2>${t("orderSummary")}</h2><div class="summary-row"><span>${t("subtotal")}</span><strong>${formatMoney(cart.subtotal)}</strong></div><div class="summary-row"><span>${t("pickupPayment")}</span><strong>${t("cashOnPickup")}</strong></div><div class="summary-row total-row"><span>${t("total")}</span><strong>${formatMoney(cart.subtotal)}</strong></div>${invalid ? `<p class="error-text">${t("stockChanged")}</p>` : `<a class="btn block" href="#/checkout">${t("checkout")} →</a>`}</aside></div>` : `<div class="empty"><h2>${t("cartEmpty")}</h2><a class="btn" href="#/market">${t("continueShopping")}</a></div>`}
+    `, { active: "cart", mobile: "consumer" });
+  }
+
+  function pickupGroups(cart) {
+    const groups = new Map();
+    cart.items.forEach((item) => {
+      if (!groups.has(item.farmerId)) groups.set(item.farmerId, []);
+      groups.get(item.farmerId).push(item);
+    });
+    return Array.from(groups.entries()).map(([farmerId, items]) => ({ farmerId, items, farmerName: items[0].farmerName }));
+  }
+
+  function pageCheckout() {
+    if (!requireRole("consumer")) return "";
+    const cart = Store.getCart();
+    if (!cart.items.length) return go("#/cart");
+    if (cart.items.some((item) => !item.canPurchase)) return go("#/cart");
+    const groups = pickupGroups(cart);
+    const today = localDateValue();
+    return layout(`
+      <a class="back" href="#/cart">← ${t("backToCart")}</a>
+      <p class="kicker">${t("checkout")}</p><h1>${t("pickupDetails")}</h1>
+      <form class="checkout-layout" data-form="place-order">
+        <div>${groups.map((group, index) => {
+          const locations = Array.from(new Set(group.items.map((item) => item.pickupLocation)));
+          return `<section class="card pickup-group"><h2>${t("pickupFrom")} ${escapeHtml(group.farmerName)}</h2><p class="tiny">${group.items.map((item) => escapeHtml(item.cropName)).join(", ")}</p>
+            <label for="pickupLocation${index}">${t("pickupLocation")}</label><select id="pickupLocation${index}" name="pickupLocation${index}" required>${locations.map((location) => `<option value="${escapeHtml(location)}">${escapeHtml(location)}</option>`).join("")}</select>
+            <div class="two"><div><label for="pickupDate${index}">${t("pickupDate")}</label><input id="pickupDate${index}" type="date" name="pickupDate${index}" min="${today}" value="${today}" required></div><div><label for="pickupTime${index}">${t("pickupTime")}</label><input id="pickupTime${index}" type="time" name="pickupTime${index}" required></div></div>
+          </section>`;
+        }).join("")}</div>
+        <aside class="card cart-summary"><h2>${t("orderSummary")}</h2>${cart.items.map((item) => `<div class="summary-row"><span>${escapeHtml(item.cropName)} × ${item.quantity}</span><strong>${formatMoney(item.lineTotal)}</strong></div>`).join("")}<div class="summary-row"><span>${t("subtotal")}</span><strong>${formatMoney(cart.subtotal)}</strong></div><div class="summary-row total-row"><span>${t("total")}</span><strong>${formatMoney(cart.subtotal)}</strong></div><div class="cash-payment"><strong>${t("cashOnPickup")}</strong><p class="tiny">${t("cashOnPickupHint")}</p></div><p class="error" id="checkoutErr" hidden></p><button class="btn block" type="submit">${t("placeOrder")} →</button></aside>
+      </form>`, { active: "cart", mobile: "consumer" });
+  }
+
+  function orderCard(order, role) {
+    const rows = order.items.map((item) => `<div class="order-item-row"><span>${escapeHtml(item.cropName)} × ${item.quantity} ${I18n.unitLabel(lang(), item.unit)}</span><strong>${formatMoney(item.lineTotal)}</strong></div>`).join("");
+    const pickupDate = escapeHtml(order.pickup.date);
+    const pickupTime = escapeHtml(order.pickup.time);
+    const actions = role === "farmer" ? (order.status === "pending" ? `<button class="btn" type="button" data-action="update-order-status" data-id="${escapeHtml(order.id)}" data-status="accepted">${t("acceptOrder")}</button><button class="btn-outline" type="button" data-action="update-order-status" data-id="${escapeHtml(order.id)}" data-status="cancelled">${t("rejectOrder")}</button>` : order.status === "accepted" ? `<button class="btn" type="button" data-action="update-order-status" data-id="${escapeHtml(order.id)}" data-status="ready_for_pickup">${t("markReady")}</button><button class="btn-outline" type="button" data-action="update-order-status" data-id="${escapeHtml(order.id)}" data-status="cancelled">${t("cancelOrder")}</button>` : order.status === "ready_for_pickup" ? `<button class="btn" type="button" data-action="update-order-status" data-id="${escapeHtml(order.id)}" data-status="completed">${t("markCompleted")}</button><button class="btn-outline" type="button" data-action="update-order-status" data-id="${escapeHtml(order.id)}" data-status="cancelled">${t("cancelOrder")}</button>` : "") : order.status === "pending" ? `<button class="btn-outline" type="button" data-action="cancel-customer-order" data-id="${escapeHtml(order.id)}">${t("cancelOrder")}</button>` : "";
+    return `<article class="card order-card"><div class="order-card-heading"><div><span class="status">${orderStatusLabel(order.status)}</span><h2>${t("orderNumber")} ${escapeHtml(order.id.slice(-8).toUpperCase())}</h2></div><strong>${formatMoney(order.subtotal)}</strong></div><div class="order-items">${rows}</div><div class="order-details"><div><b>${role === "farmer" ? t("orderCustomer") : t("orderFarmer")}</b><br>${escapeHtml(role === "farmer" ? order.customer.name : order.farmer.name)}${role === "farmer" && order.customer.phone ? `<br>+91 ${escapeHtml(order.customer.phone)}` : ""}</div><div><b>${t("pickupLabel")}</b><br>${escapeHtml(order.pickup.location)}<br>${pickupDate} · ${pickupTime}</div><div><b>${t("paymentLabel")}</b><br>${t("cashOnPickup")}</div></div><div class="order-card-actions">${actions}</div></article>`;
+  }
+
+  function pageOrders() {
+    if (!requireRole("consumer")) return "";
+    const orders = Store.getCustomerOrders();
+    return layout(`<p class="kicker">${t("orderHistory")}</p><h1>${t("yourOrders")}</h1>${orders.length ? orders.map((order) => orderCard(order, "consumer")).join("") : `<div class="empty"><h2>${t("noOrders")}</h2><a class="btn" href="#/market">${t("continueShopping")}</a></div>`}`, { active: "market", mobile: "consumer" });
+  }
+
+  function pageOrderConfirmation(checkoutId) {
+    if (!requireRole("consumer")) return "";
+    const checkout = Store.getLastCheckout();
+    if (!checkout || checkout.checkoutId !== checkoutId) return go("#/orders");
+    const total = checkout.orders.reduce((sum, order) => sum + Number(order.subtotal), 0);
+    return layout(`<div class="success-banner"><h1>${t("orderConfirmed")}</h1><p>${t("orderConfirmedBody")}</p><strong>${t("total")}: ${formatMoney(total)}</strong></div><h2 style="margin:20px 0 12px">${t("orderDetails")}</h2>${checkout.orders.map((order) => orderCard(order, "consumer")).join("")}<div class="btn-row" style="margin-top:16px"><a class="btn" href="#/orders">${t("orderHistory")}</a><a class="btn-outline" href="#/market">${t("continueShopping")}</a></div>`, { active: "market", mobile: "consumer" });
   }
 
   function pageLoginHub() {
@@ -685,7 +819,7 @@
             <p class="muted" style="margin-top:8px">${t("buyerDesc")}</p>
           </div>
           <div>
-            <a class="btn block" href="#/login/consumer/mobile">${t("buyerLoginBtn")} →</a>
+            <a class="btn block" href="#/login/consumer">${t("continueAsConsumer")} →</a>
             <a class="btn-outline block" style="margin-top:8px" href="#/register/consumer">${t("registerConsumer")}</a>
           </div>
         </div>
@@ -696,7 +830,7 @@
             <p class="muted" style="margin-top:8px">${t("farmerSellerDesc")}</p>
           </div>
           <div>
-            <a class="btn block" href="#/login/farmer">${t("farmerSellerBtn")} →</a>
+            <a class="btn block" href="#/login/farmer">${t("farmerLogin")} →</a>
             <a class="btn-outline block" style="margin-top:8px" href="#/sell">${t("registerFarmer")}</a>
           </div>
         </div>
@@ -707,12 +841,38 @@
             <p class="muted" style="margin-top:8px">${t("adminRoleDesc")}</p>
           </div>
           <div>
-            <a class="btn block" href="#/login/admin">${t("adminLoginBtn")} →</a>
+            <a class="btn block" href="#/login/admin">${t("adminLogin")} →</a>
           </div>
         </div>
-      </div>`,
+      </div>
+      <a class="btn-outline" href="#/accounts" style="margin-top:18px">${t("switchAccount")}</a>`,
       { active: "login", mobile: "consumer" }
     );
+  }
+
+  function pageAccountSwitch() {
+    const users = Store.users().filter((user) => !user.demoAccount && ["farmer", "consumer"].includes(user.role));
+    const roleName = (role) => role === "farmer" ? t("farmerBadge") : role === "admin" ? t("adminBadge") : t("buyerTitle");
+    return layout(`
+      <a class="back" href="#/login">← ${t("back")}</a>
+      <section class="card account-picker">
+        <div class="account-picker-heading">
+          <div><p class="kicker">${t("demoOnly")}</p><h2>${t("yourAccounts")}</h2></div>
+          <p class="tiny">${t("accountSelectLede")}</p>
+        </div>
+        <div class="account-picker-list">
+          ${users.length ? users.map((user) => `
+            <article class="account-option">
+              <span class="account-option-avatar" aria-hidden="true">${escapeHtml(userInitials(user))}</span>
+              <div class="account-option-details">
+                <strong>${escapeHtml(user.name)}</strong>
+                <span>${escapeHtml(roleName(user.role))}${user.phone ? " · +91 " + escapeHtml(user.phone) : ""}</span>
+                ${user.role === "farmer" ? `<span>FRUITS: ${escapeHtml(user.fruitsFarmerId || t("notAvailable"))} · ${escapeHtml(t(user.verificationStatus || "pending"))}</span>` : ""}
+              </div>
+              <button type="button" class="btn-outline account-option-action" data-action="select-account" data-id="${escapeHtml(user.id)}">${t("switchToAccount")}</button>
+            </article>`).join("") : `<p class="muted">${t("noCreatedAccounts")}</p>`}
+        </div>
+      </section>`, { active: "login", mobile: "consumer" });
   }
 
   function pageAdminProfile() {
@@ -730,8 +890,6 @@
         <p><span class="badge">${t("adminBadge")}</span></p>
         <label>${t("fullName")}</label>
         <input type="text" readonly value="${escapeHtml(admin.name)}">
-        <label>${t("adminUser")}</label>
-        <input type="text" readonly value="${escapeHtml(admin.username || "admin")}">
         <label>${t("mobileSample")}</label>
         <input type="text" readonly value="+91 ${escapeHtml(admin.phone || "")}">
         <div class="btn-row" style="margin-top:18px">
@@ -746,8 +904,6 @@
   function pageSell() {
     const s = session();
     if (s && s.role === "farmer") return go("#/farmer");
-    const pending = Store.getPendingAuth();
-    const prefillPhone = pending && pending.role === "farmer" && pending.phone ? pending.phone : "";
     return layout(
       `
       <div class="split">
@@ -760,7 +916,7 @@
           <label>${t("fullName")}</label>
           <input name="name" placeholder="Ravi Kumar" required>
           <label>${t("mobileSample")}</label>
-          <input name="phone" type="tel" value="${escapeHtml(prefillPhone)}" placeholder="9876543210" required>
+          <input name="phone" type="tel" placeholder="9876543210" required>
           <label>${t("villageField")}</label>
           <input name="village" placeholder="Hesaraghatta" required>
           <label>${t("district")}</label>
@@ -786,130 +942,67 @@
   }
 
   function pageFarmerLogin() {
+    const { params } = parseHash();
+    const path = location.hash.split("?")[0].split("/").pop();
     return layout(
       `
-      <a class="back" href="#/role">← ${t("backRole")}</a>
+      <a class="back" href="#/accounts">← ${t("switchAccount")}</a>
       <p class="kicker">${t("growKicker")}</p>
-      <h1>${t("loginHow")}</h1>
-      <div class="auth-options">
-        <a class="card" href="#/login/farmer/fruits"><h3>${t("fruitsLogin")}</h3><p class="muted">${t("fruitsHint")}</p></a>
-        <a class="card" href="#/login/farmer/mobile"><h3>${t("mobileLogin")}</h3><p class="muted">${t("demoOtp")}</p></a>
-      </div>
-      <div class="btn-row" style="margin-top:14px">
-        <a class="btn-outline" href="#/sell">${t("registerFarmer")} →</a>
-      </div>`,
-      { active: "farmer", mobile: "farmer" }
-    );
-  }
-
-  function pageFruits() {
-    return layout(
-      `
-      <a class="back" href="#/login/farmer">← ${t("back")}</a>
-      <h1>${t("fruitsLogin")}</h1>
-      <p class="lede">${t("fruitsHint")}</p>
-      <form class="card" data-form="fruits" style="max-width:520px;margin-top:18px">
-        <label>${t("fruitsId")}</label>
-        <input name="fruitsId" placeholder="KA-FRUITS-8821" required>
-        <p class="error" id="fruitsErr" hidden></p>
-        <button class="btn block" style="margin-top:16px" type="submit">${t("continue")} →</button>
-        <p style="margin-top:12px"><a href="#/login/farmer/mobile">${t("useMobileInstead")} →</a></p>
-        <div class="sample-box">
-          <strong>${t("sampleIds")}</strong>
-          <div>KA-FRUITS-8821 · Ramesh Gowda</div>
-          <div>KA-FRUITS-4410 · Anita Farms</div>
-          <div>KA-FRUITS-2290 · Krishna Murthy</div>
-          <div>KA-FRUITS-7733 · Lakshmi N</div>
-          <div class="tiny" style="margin-top:6px">${t("fruitsNotGov")}</div>
-        </div>
-      </form>`,
-      { active: "farmer", mobile: "farmer" }
-    );
-  }
-
-  function pageFruitsVerify() {
-    const pending = Store.getPendingAuth();
-    if (!pending || pending.type !== "fruits") return go("#/login/farmer/fruits");
-    const farmer = pending.userId ? Store.userById(pending.userId) : Store.farmerByFruits(pending.fruitsId);
-    return layout(
-      `
-      <a class="back" href="#/login/farmer/fruits">← ${t("back")}</a>
-      <p class="kicker">${t("fruitsNotGov")}</p>
-      <h1>${t("fruitsVerifyTitle")}</h1>
-      <p class="lede">${t("fruitsVerifyBody")}</p>
-      <div class="card" style="max-width:520px;margin-top:18px">
-        <p><strong>${escapeHtml(farmer ? farmer.name : pending.fruitsId)}</strong></p>
-        <p class="tiny" style="margin-bottom:16px">${escapeHtml(pending.fruitsId)}</p>
-        <button type="button" class="btn block" data-action="finish-fruits">${t("completeDemo")} →</button>
-      </div>`,
-      { active: "farmer", mobile: "farmer" }
-    );
-  }
-
-  function pageMobileLogin(role) {
-    return layout(
-      `
-      <a class="back" href="${role === "consumer" ? "#/login/consumer" : "#/login/farmer"}">← ${t("back")}</a>
-      <h1>${t("mobileLogin")}</h1>
+      <h1>${t("farmerLogin")}</h1>
       <p class="lede">${t("demoOtpHint")}</p>
-      <form class="card" data-form="send-otp" data-role="${role}" style="max-width:520px;margin-top:18px">
-        <label>${t("mobileSample")}</label>
-        <input name="phone" type="tel" placeholder="${role === "consumer" ? "9111122233" : "9876543210"}" required>
-        <p class="error" id="phoneErr" hidden></p>
-        <button class="btn block" style="margin-top:16px" type="submit">${t("sendOtp")} →</button>
-        ${role === "farmer" ? `<p style="margin-top:12px"><a href="#/login/farmer/fruits">${t("useFruitsInstead")}</a></p>` : ""}
-        <div class="sample-box">
-          <strong>${t("sampleNumbers")}</strong>
-          ${
-            role === "consumer"
-              ? `<div>9111122233 · Asha Rao</div>`
-              : `<div>9876543210 · Ramesh Gowda</div>`
-          }
-          <div class="tiny" style="margin-top:4px">${t("demoOtp")}</div>
-        </div>
-      </form>`,
-      { active: role === "admin" ? "admin" : role === "farmer" ? "farmer" : "home", mobile: role }
-    );
-  }
-
-  function pageOtp() {
-    const pending = Store.getPendingAuth();
-    if (!pending || pending.type !== "otp") return go("#/login/farmer");
-    const backHref = pending.role === "consumer" ? "#/login/consumer/mobile" : "#/login/farmer/mobile";
-    return layout(
-      `
-      <a class="back" href="${backHref}">← ${t("back")}</a>
-      <h1>${t("otpTitle")}</h1>
-      <p class="lede">${t("otpLede")}</p>
-      <form class="card" data-form="verify-otp" style="max-width:520px;margin-top:18px">
-        <p class="tiny" style="margin-bottom:8px">${t("otpForPhone")} <strong>+91 ${escapeHtml(pending.phone)}</strong></p>
-        <label>${t("otpLabel")}</label>
-        <input name="otp" inputmode="numeric" maxlength="6" placeholder="123456" required>
-        <p class="error" id="otpErr" hidden></p>
-        <button class="btn block" style="margin-top:16px" type="submit">${t("verifyOtp")} →</button>
-      </form>`,
-      { active: pending.role === "farmer" ? "farmer" : "home", mobile: pending.role }
+      <div class="auth-options auth-methods">
+        <a class="btn ${path === "mobile" || path === "otp" ? "" : "btn-outline"}" href="#/login/farmer/mobile">${t("mobileLogin")}</a>
+        <a class="btn ${path === "fruits" ? "" : "btn-outline"}" href="#/login/farmer/fruits">${t("fruitsLogin")}</a>
+      </div>
+      ${path === "mobile" ? `
+        <form class="card auth-card" data-form="farmer-send-otp">
+          <h2>${t("mobileLogin")}</h2>
+          <label>${t("mobileSample")}</label>
+          <input name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="9876543210" required>
+          <p class="tiny">${t("demoOtpHint")}</p>
+          <p class="error" id="farmerLoginErr" hidden></p>
+          <button class="btn block" type="submit">${t("sendOtp")} →</button>
+        </form>` : ""}
+      ${path === "otp" ? `
+        <form class="card auth-card" data-form="farmer-otp">
+          <h2>${t("otpTitle")}</h2>
+          <p class="muted">${t("otpForPhone")} +91 ${escapeHtml(params.phone || "")}</p>
+          <div class="sample-box">${t("otpLede")} <strong>${t("demoOtp")}</strong></div>
+          <input name="phone" type="hidden" value="${escapeHtml(params.phone || "")}">
+          <label>${t("otpLabel")}</label>
+          <input name="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required>
+          <p class="error" id="farmerLoginErr" hidden></p>
+          <button class="btn block" type="submit">${t("verifyOtp")} →</button>
+        </form>` : ""}
+      ${path === "fruits" ? `
+        <form class="card auth-card" data-form="farmer-fruits-login">
+          <h2>${t("fruitsVerifyTitle")}</h2>
+          <p class="muted">${t("fruitsHint")}</p>
+          <label>${t("fruitsId")}</label>
+          <input name="fruitsFarmerId" autocapitalize="characters" placeholder="KA-FRUITS-0000" required>
+          <p class="error" id="farmerLoginErr" hidden></p>
+          <button class="btn block" type="submit">${t("completeDemo")} →</button>
+        </form>` : ""}
+      <div class="card"><strong>${t("fruitsVerifyTitle")}</strong><p class="tiny">${t("fruitsVerifyBody")}</p></div>
+      <p style="margin-top:14px"><a href="#/sell">${t("registerFarmer")} →</a></p>
+      <a class="btn-outline" href="#/accounts" style="margin-top:14px">${t("switchAccount")}</a>`,
+      { active: "farmer", mobile: "farmer" }
     );
   }
 
   function pageConsumerLogin() {
-    const s = session();
-    if (s && s.role === "consumer") return go("#/consumer/profile");
     return layout(
       `
-      <a class="back" href="#/role">← ${t("backRole")}</a>
-      <h1>${t("consumerTitle")}</h1>
-      <p class="lede">${t("consumerLede")}</p>
-      <div class="btn-row" style="margin-top:18px">
-        <a class="btn-outline" href="#/login/consumer/mobile">${t("mobileLogin")} →</a>
-      </div>
-      <p style="margin-top:16px"><a href="#/register/consumer">${t("needAccount")} →</a></p>`,
+      <a class="back" href="#/accounts">← ${t("switchAccount")}</a>
+      <h1>${t("buyerTitle")}</h1>
+      <p class="lede">${t("buyerDesc")}</p>
+      <a class="btn" style="margin-top:18px" href="#/register/consumer">${t("registerConsumer")} →</a>
+      <a class="btn-outline" href="#/accounts" style="margin-top:14px">${t("switchAccount")}</a>`,
       { active: "home", mobile: "consumer" }
     );
   }
 
   function pageConsumerRegister() {
-    const pending = Store.getPendingAuth();
     return layout(
       `
       <a class="back" href="#/login/consumer">← ${t("back")}</a>
@@ -918,7 +1011,7 @@
         <label>${t("fullName")}</label>
         <input name="name" placeholder="Asha Rao" required>
         <label>${t("mobileSample")}</label>
-        <input name="phone" type="tel" value="${escapeHtml(pending && pending.phone ? pending.phone : "")}" placeholder="9111122233" required>
+        <input name="phone" type="tel" placeholder="9111122233" required>
         <label>${t("village")}</label>
         <input name="location" value="Bengaluru Rural" required>
         <label>${t("preferredLang")}</label>
@@ -967,24 +1060,20 @@
   }
 
   function pageAdminLogin() {
-    const s = session();
-    if (s && s.role === "admin") return go("#/admin");
-    return layout(
-      `
-      <a class="back" href="#/role">← ${t("backRole")}</a>
+    if (session() && session().role === "admin") return go("#/admin");
+    return layout(`
+      <a class="back" href="#/accounts">← ${t("switchAccount")}</a>
       <p class="kicker">${t("adminKicker")}</p>
       <h1>${t("adminLogin")}</h1>
-      <form class="card" data-form="admin-login" style="max-width:520px;margin-top:18px">
-        <div class="sample-box"><strong>${t("demoCreds")}</strong><div>admin / fieldfare</div></div>
-        <label for="adminUserInput">${t("adminUser")}</label>
-        <input id="adminUserInput" name="username" value="admin" required>
-        <label for="adminPassInput">${t("adminPass")}</label>
-        <input id="adminPassInput" name="password" type="password" value="fieldfare" required>
-        <p class="error" id="adminErr" hidden></p>
-        <button class="btn block" style="margin-top:16px" type="submit">${t("signIn")} →</button>
-      </form>`,
-      { active: "admin", mobile: "admin" }
-    );
+      <p class="lede">${t("adminRoleDesc")}</p>
+      <form class="card auth-card" data-form="admin-login">
+        <label>${t("adminUser")}</label>
+        <input name="userId" autocomplete="username" required>
+        <label>${t("adminPass")}</label>
+        <input name="password" type="password" autocomplete="current-password" required>
+        <p class="error" id="adminLoginErr" hidden></p>
+        <button class="btn block" type="submit">${t("signIn")} →</button>
+      </form>`, { active: "admin", mobile: "admin" });
   }
 
   function farmerStats(farmer) {
@@ -1003,6 +1092,7 @@
     }
     const { crops, live, review } = farmerStats(farmer);
     const first = (farmer.name || "").split(" ")[0];
+    const farmerOrderRows = Store.getFarmerOrders();
     const listings = crops
       .map(
         (c) => `
@@ -1047,6 +1137,7 @@
         <div class="stat"><b>${live}</b>${t("liveCrops")}</div>
         <div class="stat"><b>${review}</b>${t("inReview")}</div>
       </div>
+      <section class="farmer-orders"><h2>${t("incomingOrders")}</h2>${farmerOrderRows.length ? farmerOrderRows.map((order) => orderCard(order, "farmer")).join("") : `<div class="card"><p>${t("noIncomingOrders")}</p></div>`}</section>
       ${
         crops.length
           ? `<h2 style="margin:12px 0 10px">${t("myListings")}</h2>${listings}
@@ -1100,7 +1191,21 @@
         <label>${t("harvestNote")}</label>
         <input name="harvestNote" value="${escapeHtml(c.harvestNote || "")}" placeholder="Freshly picked. Farm pickup, 7–11 AM.">
         <label>${t("cropImage")}</label>
-        <input name="image" type="file" accept="image/*">
+        <div class="crop-image-picker">
+          <label for="cropImageFile">${t("chooseImage")}</label>
+          <input id="cropImageFile" name="image" type="file" accept="image/jpeg,image/png,image/webp">
+          <div class="camera-capture">
+            <button class="btn-outline" type="button" data-action="open-crop-camera">${t("takePhoto")}</button>
+            <div class="crop-camera-panel" data-crop-camera hidden>
+              <video class="crop-camera-video" autoplay muted playsinline></video>
+              <div class="btn-row">
+                <button class="btn" type="button" data-action="capture-crop-camera">${t("capturePhoto")}</button>
+                <button class="btn-outline" type="button" data-action="close-crop-camera">${t("cancel")}</button>
+              </div>
+            </div>
+          </div>
+          <p class="tiny">${t("cropImageHint")}</p>
+        </div>
         <p class="error" id="cropErr" hidden></p>
         <button class="btn block" style="margin-top:16px" type="submit">${mode === "edit-crop" ? t("saveChanges") : t("submitReview")} →</button>
         <a class="btn-outline block" style="margin-top:10px" href="#/farmer">${t("cancel")}</a>
@@ -1422,6 +1527,10 @@
       <div class="three" style="margin-bottom:16px">
         <div class="stat"><b>${st.listings}</b>${t("totalListings")}</div>
         <div class="stat"><b>${st.pendingListings}</b>${t("pendingListings")}</div>
+        <div class="stat"><b>${st.approvedListings}</b>${t("approvedListings")}</div>
+      </div>
+      <div class="three" style="margin-bottom:16px">
+        <div class="stat"><b>${st.rejectedListings}</b>${t("rejectedListings")}</div>
         <div class="stat"><b>${st.flaggedListings}</b>${t("flaggedListings")}</div>
       </div>
       <div class="card sage" style="margin-bottom:16px">
@@ -1561,10 +1670,114 @@
     });
   }
 
+  function stopCropCamera(form) {
+    if (cropCameraStream) cropCameraStream.getTracks().forEach((track) => track.stop());
+    cropCameraStream = null;
+    const video = form && form.querySelector(".crop-camera-video");
+    if (video) video.srcObject = null;
+    const panel = form && form.querySelector("[data-crop-camera]");
+    if (panel) panel.hidden = true;
+  }
+
+  async function openCropCamera(button) {
+    const form = button.closest("form");
+    const panel = form.querySelector("[data-crop-camera]");
+    const video = form.querySelector(".crop-camera-video");
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return showErr("cropErr", t("cameraUnavailable"));
+    }
+    stopCropCamera(form);
+    try {
+      cropCameraStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: "environment" } },
+      });
+      video.srcObject = cropCameraStream;
+      panel.hidden = false;
+      await video.play();
+      clearErr("cropErr");
+    } catch (_) {
+      stopCropCamera(form);
+      showErr("cropErr", t("cameraUnavailable"));
+    }
+  }
+
+  function captureCropCamera(button) {
+    const form = button.closest("form");
+    const video = form.querySelector(".crop-camera-video");
+    if (!video.videoWidth || !video.videoHeight) return showErr("cropErr", t("cameraUnavailable"));
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 1600 / video.videoWidth);
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob((blob) => {
+      if (!blob) return showErr("cropErr", t("cameraUnavailable"));
+      const file = new File([blob], `crop-${Date.now()}.jpg`, { type: "image/jpeg" });
+      const input = form.querySelector("#cropImageFile");
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      input.files = transfer.files;
+      stopCropCamera(form);
+      clearErr("cropErr");
+    }, "image/jpeg", 0.9);
+  }
+
   async function handleForm(form) {
     const type = form.getAttribute("data-form");
     const data = new FormData(form);
     const get = (k) => String(data.get(k) || "").trim();
+
+    if (type === "admin-login") {
+      clearErr("adminLoginErr");
+      try {
+        await Store.loginAdmin(get("userId"), get("password"));
+        go("#/admin");
+      } catch (error) {
+        showErr("adminLoginErr", error.message);
+      }
+      return;
+    }
+    if (type === "farmer-send-otp") {
+      clearErr("farmerLoginErr");
+      const phone = normalizePhone(get("phone"));
+      if (!validPhone(phone)) return showErr("farmerLoginErr", t("invalidPhone"));
+      const match = Store.users().some((user) => user.role === "farmer" && !user.demoAccount && normalizePhone(user.phone) === phone);
+      if (!match) return showErr("farmerLoginErr", t("phoneNotFound"));
+      go("#/login/farmer/otp?phone=" + encodeURIComponent(phone));
+      return;
+    }
+    if (type === "farmer-otp") {
+      clearErr("farmerLoginErr");
+      const phone = normalizePhone(get("phone"));
+      const user = Store.users().find((entry) => entry.role === "farmer" && !entry.demoAccount && normalizePhone(entry.phone) === phone);
+      if (get("otp") !== "123456") return showErr("farmerLoginErr", t("invalidOtp"));
+      if (!user) return showErr("farmerLoginErr", t("phoneNotFound"));
+      loginUser(user);
+      return;
+    }
+    if (type === "farmer-fruits-login") {
+      clearErr("farmerLoginErr");
+      const fruitsId = get("fruitsFarmerId").replace(/\s+/g, "").toUpperCase();
+      const user = Store.users().find((entry) => entry.role === "farmer" && !entry.demoAccount && String(entry.fruitsFarmerId || "").replace(/\s+/g, "").toUpperCase() === fruitsId);
+      if (!user) return showErr("farmerLoginErr", t("invalidFruits"));
+      loginUser(user);
+      return;
+    }
+    if (type === "place-order") {
+      if (!requireRole("consumer")) return;
+      clearErr("checkoutErr");
+      const groups = pickupGroups(Store.getCart());
+      const pickups = groups.map((group, index) => ({
+        farmerId: group.farmerId,
+        location: get(`pickupLocation${index}`),
+        date: get(`pickupDate${index}`),
+        time: get(`pickupTime${index}`),
+      }));
+      const result = await Store.placeOrder({ customerId: session().userId, pickups });
+      go(`#/order-confirmed/${encodeURIComponent(result.checkoutId)}`);
+      return;
+    }
 
     if (type === "search") {
       const f = Store.getFilters();
@@ -1582,6 +1795,7 @@
         priceMin: 0,
         priceMax: Number(get("priceMax") || 200),
         availableOnly: form.querySelector('[name="availableOnly"]').checked,
+        sort: get("sort"),
       });
       go("#/results");
       return;
@@ -1614,59 +1828,11 @@
         location: loc,
         preferredLanguage: get("preferredLanguage") || "kn",
         verificationStatus: "pending",
-        fruitsFarmerId: get("fruitsFarmerId").toUpperCase(),
+        fruitsFarmerId: get("fruitsFarmerId").replace(/\s+/g, "").toUpperCase(),
         createdAt: new Date().toISOString(),
       };
-      Store.upsertUser(user);
-      Store.setPendingAuth(null);
-      loginUser(user);
-      return;
-    }
-    if (type === "fruits") {
-      clearErr("fruitsErr");
-      const id = get("fruitsId");
-      if (!id || id.length < 4) {
-        return showErr("fruitsErr", t("invalidFruits"));
-      }
-      const farmer = Store.farmerByFruits(id);
-      Store.setPendingAuth({
-        type: "fruits",
-        fruitsId: id.toUpperCase(),
-        userId: farmer ? farmer.id : "",
-      });
-      go("#/login/farmer/fruits/verify");
-      return;
-    }
-    if (type === "send-otp") {
-      clearErr("phoneErr");
-      const phone = get("phone");
-      const role = form.getAttribute("data-role") || "farmer";
-      if (!validPhone(phone)) {
-        return showErr("phoneErr", t("invalidPhone"));
-      }
-      Store.setPendingAuth({ type: "otp", phone: normalizePhone(phone), role });
-      go("#/otp");
-      return;
-    }
-    if (type === "verify-otp") {
-      clearErr("otpErr");
-      const otp = get("otp");
-      if (otp !== DEMO_OTP) {
-        return showErr("otpErr", t("invalidOtp"));
-      }
-      const pending = Store.getPendingAuth();
-      if (!pending) return go("#/");
-      const user = Store.userByPhone(pending.phone, pending.role);
-      if (!user && pending.role === "farmer") {
-        go("#/sell");
-        return;
-      }
-      if (!user && pending.role === "consumer") {
-        go("#/register/consumer");
-        return;
-      }
-      Store.setPendingAuth(null);
-      loginUser(user);
+      const saved = await Store.upsertUser(user);
+      loginUser(saved);
       return;
     }
     if (type === "consumer-register") {
@@ -1685,9 +1851,8 @@
         preferredLanguage: get("preferredLanguage") || "en",
         createdAt: new Date().toISOString(),
       };
-      Store.upsertUser(user);
-      Store.setPendingAuth(null);
-      loginUser(user);
+      const saved = await Store.upsertUser(user);
+      loginUser(saved);
       return;
     }
     if (type === "consumer-profile") {
@@ -1705,20 +1870,9 @@
         location,
         preferredLanguage: get("preferredLanguage") || "en",
       });
-      Store.upsertUser(c);
+      await Store.upsertUser(c);
       setFlash(t("profileSaved"));
       render();
-      return;
-    }
-    if (type === "admin-login") {
-      clearErr("adminErr");
-      const u = Store.users().find(
-        (x) => x.role === "admin" && x.username === get("username") && x.password === get("password")
-      );
-      if (!u) {
-        return showErr("adminErr", t("unauthorised"));
-      }
-      loginUser(u);
       return;
     }
     if (type === "add-crop" || type === "edit-crop") {
@@ -1740,7 +1894,7 @@
         return showErr("cropErr", t("invalidQuantity"));
       }
       const farmer = Store.userById(session().userId);
-      const file = form.querySelector('[name="image"]').files[0];
+      const file = Array.from(form.querySelectorAll('[name="image"]')).find((input) => input.files && input.files.length)?.files[0];
       const existing = type === "edit-crop" ? Store.cropById(form.getAttribute("data-id")) : null;
       const uploaded = await compressImage(file);
       const image = uploaded || (existing ? existing.image : defaultCropImage(cropName, category));
@@ -1765,7 +1919,7 @@
         flagged: false,
         createdAt: existing ? existing.createdAt : new Date().toISOString(),
       };
-      Store.upsertCrop(crop);
+      await Store.upsertCrop(crop);
       go(type === "edit-crop" ? "#/farmer/saved/" + crop.id : "#/farmer/submitted");
       return;
     }
@@ -1794,17 +1948,17 @@
         district,
         state,
         location: loc,
-        fruitsFarmerId: get("fruitsFarmerId").toUpperCase(),
+        fruitsFarmerId: get("fruitsFarmerId").replace(/\s+/g, "").toUpperCase(),
         preferredLanguage: get("preferredLanguage"),
       });
-      Store.upsertUser(f);
+      await Store.upsertUser(f);
       setFlash(t("profileSaved"));
       go("#/farmer");
       return;
     }
     if (type === "market-info") {
       if (!requireRole("admin")) return;
-      Store.setMarketInfo({
+      await Store.setMarketInfo({
         region: get("region") || "Bengaluru Rural",
         radiusKm: Number(get("radiusKm") || 10),
         notice: get("notice"),
@@ -1814,7 +1968,7 @@
     }
   }
 
-  function onClick(e) {
+  async function onClick(e) {
     const langBtn = e.target.closest("[data-action]");
     if (!langBtn) {
       if (!e.target.closest(".lang-wrap")) {
@@ -1847,6 +2001,80 @@
       render();
       return;
     }
+    if (action === "open-crop-camera") {
+      await openCropCamera(langBtn);
+      return;
+    }
+    if (action === "capture-crop-camera") {
+      captureCropCamera(langBtn);
+      return;
+    }
+    if (action === "close-crop-camera") {
+      stopCropCamera(langBtn.closest("form"));
+      return;
+    }
+    if (action === "add-to-cart") {
+      if (!requireRole("consumer")) return;
+      await Store.addCartItem(session().userId, langBtn.getAttribute("data-id"), 1);
+      setFlash(t("cartUpdated"));
+      render();
+      return;
+    }
+    if (action === "change-cart-quantity") {
+      if (!requireRole("consumer")) return;
+      const cropId = langBtn.getAttribute("data-id");
+      const item = Store.getCart().items.find((entry) => entry.cropId === cropId);
+      if (!item) return;
+      const nextQuantity = Number(item.quantity) + Number(langBtn.getAttribute("data-delta"));
+      if (nextQuantity <= 0) await Store.removeCartItem(session().userId, cropId);
+      else await Store.updateCartItem(session().userId, cropId, nextQuantity);
+      render();
+      return;
+    }
+    if (action === "remove-cart-item") {
+      if (!requireRole("consumer")) return;
+      await Store.removeCartItem(session().userId, langBtn.getAttribute("data-id"));
+      render();
+      return;
+    }
+    if (action === "cancel-customer-order") {
+      if (!requireRole("consumer")) return;
+      await Store.cancelOrder(langBtn.getAttribute("data-id"), session().userId);
+      setFlash(t("orderCancelledMsg"));
+      render();
+      return;
+    }
+    if (action === "update-order-status") {
+      if (!requireRole("farmer")) return;
+      await Store.updateOrderStatus(langBtn.getAttribute("data-id"), session().userId, langBtn.getAttribute("data-status"));
+      setFlash(t("orderStatusUpdated"));
+      render();
+      return;
+    }
+    if (action === "select-account") {
+      const user = Store.userById(langBtn.getAttribute("data-id"));
+      if (!user || user.demoAccount || !["farmer", "consumer"].includes(user.role)) return;
+      loginUser(user);
+      return;
+    }
+    if (action === "fill-fruits-id") {
+      const input = document.querySelector('[data-form="farmer-fruits-login"] [name="fruitsFarmerId"]');
+      if (input) {
+        input.value = langBtn.getAttribute("data-id") || "";
+        input.focus();
+      }
+      return;
+    }
+    if (action === "retry-server") {
+      backendError = null;
+      try { await Store.init(); render(); }
+      catch (error) { backendError = error; render(); }
+      return;
+    }
+    if (action === "retry-orders") {
+      render();
+      return;
+    }
     if (action === "set-lang" || action === "pick-lang") {
       Store.setLang(langBtn.getAttribute("data-lang"));
       if (action === "pick-lang") {
@@ -1856,12 +2084,8 @@
       else render();
       return;
     }
-    if (action === "reset-demo") {
-      Store.reset();
-      go("#/");
-      return;
-    }
     if (action === "logout") {
+      await Store.logoutAdmin();
       Store.setSession(null);
       setFlash(t("loggedOut"));
       go("#/");
@@ -1894,37 +2118,12 @@
       render();
       return;
     }
-    if (action === "finish-fruits") {
-      const pending = Store.getPendingAuth();
-      if (!pending) return go("#/login/farmer/fruits");
-      let farmer = pending.userId ? Store.userById(pending.userId) : Store.farmerByFruits(pending.fruitsId);
-      if (!farmer) {
-        farmer = {
-          id: Store.uid("farmer"),
-          name: "Demo FRUITS Farmer",
-          phone: "9000090000",
-          role: "farmer",
-          village: "Hesaraghatta",
-          district: "Bengaluru Rural",
-          state: "Karnataka",
-          location: "Hesaraghatta, Bengaluru Rural",
-          preferredLanguage: lang(),
-          verificationStatus: "pending",
-          fruitsFarmerId: pending.fruitsId,
-          createdAt: new Date().toISOString(),
-        };
-        Store.upsertUser(farmer);
-      }
-      Store.setPendingAuth(null);
-      loginUser(farmer);
-      return;
-    }
     if (action === "confirm-remove") {
       if (!requireRole("farmer")) return;
       const c = Store.cropById(langBtn.getAttribute("data-id"));
       const name = c ? c.cropName : "";
       if (c && c.farmerId === session().userId) {
-        Store.removeCrop(c.id);
+        await Store.removeCrop(c.id);
       }
       go("#/farmer/removed" + (name ? "?name=" + encodeURIComponent(name) : ""));
       return;
@@ -1933,8 +2132,7 @@
       if (!requireRole("admin")) return;
       const f = Store.userById(langBtn.getAttribute("data-id"));
       if (f) {
-        f.verificationStatus = "verified";
-        Store.upsertUser(f);
+        await Store.reviewFarmer(f.id, true);
         setFlash(t("farmerApprovedMsg"));
       }
       render();
@@ -1944,8 +2142,7 @@
       if (!requireRole("admin")) return;
       const f = Store.userById(langBtn.getAttribute("data-id"));
       if (f) {
-        f.verificationStatus = "rejected";
-        Store.upsertUser(f);
+        await Store.reviewFarmer(f.id, false);
         setFlash(t("farmerRejectedMsg"));
       }
       render();
@@ -1961,17 +2158,22 @@
           render();
           return;
         }
-        c.approvalStatus = "approved";
-        c.flagged = false;
-        Store.upsertCrop(c);
+        await Store.reviewCrop(c.id, true);
         setFlash(t("listingApprovedMsg"));
       }
       render();
       return;
     }
-    if (action === "reject-crop" || action === "remove-flagged" || action === "remove-active-crop") {
+    if (action === "reject-crop") {
       if (!requireRole("admin")) return;
-      Store.removeCrop(langBtn.getAttribute("data-id"));
+      await Store.reviewCrop(langBtn.getAttribute("data-id"), false);
+      setFlash(t("listingRejectedMsg"));
+      render();
+      return;
+    }
+    if (action === "remove-flagged" || action === "remove-active-crop") {
+      if (!requireRole("admin")) return;
+      await Store.removeCrop(langBtn.getAttribute("data-id"));
       setFlash(t("listingRemovedMsg"));
       render();
       return;
@@ -1979,6 +2181,13 @@
   }
 
   function onChange(e) {
+    const imageInput = e.target.closest(".crop-image-picker input[type='file']");
+    if (imageInput) {
+      imageInput.form.querySelectorAll(".crop-image-picker input[type='file']").forEach((input) => {
+        if (input !== imageInput) input.value = "";
+      });
+      return;
+    }
     const sel = e.target.closest("[data-filter]");
     if (!sel) return;
     const key = sel.getAttribute("data-filter");
@@ -1988,11 +2197,20 @@
     render();
   }
 
-  function render() {
+  async function render() {
+    if (cropCameraStream) {
+      const form = app.querySelector('[data-form="add-crop"], [data-form="edit-crop"]');
+      stopCropCamera(form);
+    }
+    const requestId = ++renderRequest;
     const theme = Store.getTheme();
     document.documentElement.dataset.theme = theme;
     if (!languageChosenThisLoad) {
       app.innerHTML = pageLanguage();
+      return;
+    }
+    if (!Store.isReady()) {
+      app.innerHTML = `<main class="page"><div class="card"><p>${backendError ? t("serverUnavailable") : t("connectingServer")}</p>${backendError ? `<button type="button" class="btn" data-action="retry-server" style="margin-top:16px">${t("retry")}</button>` : ""}</div></main>`;
       return;
     }
     document.documentElement.lang = lang() === "kn" ? "kn" : lang() === "hi" ? "hi" : "en";
@@ -2000,10 +2218,36 @@
     const a = parts[0] || "";
     const b = parts[1] || "";
     const c = parts[2] || "";
+    const activeSession = session();
+    try {
+      if (activeSession && activeSession.role === "consumer") {
+        if (!Store.hasCartFor(activeSession.userId)) await Store.loadCart(activeSession.userId);
+        if (a === "orders") await Store.loadCustomerOrders(activeSession.userId);
+        if (a === "order-confirmed" && b) await Store.loadCheckout(activeSession.userId, b);
+      }
+      if (activeSession && activeSession.role === "farmer" && a === "farmer" && !b) {
+        await Store.loadFarmerOrders(activeSession.userId);
+      }
+    } catch (error) {
+      if (requestId === renderRequest) app.innerHTML = layout(`<div class="empty"><p>${escapeHtml(error.message)}</p><button class="btn-outline" type="button" data-action="retry-orders">${t("retry")}</button></div>`);
+      return;
+    }
     if (["market", "filters", "results", "crop", "contact"].includes(a) && !session()) {
       go("#/login/consumer/mobile");
       return;
     }
+    if (a === "market" || a === "results") {
+      try {
+        await Store.searchCrops(Store.getFilters());
+      } catch (error) {
+        backendError = error;
+        if (requestId === renderRequest) {
+          app.innerHTML = layout(`<div class="empty"><p>${t("serverUnavailable")}</p><button type="button" class="btn" data-action="retry-server" style="margin-top:16px">${t("retry")}</button></div>`);
+        }
+        return;
+      }
+    }
+    if (requestId !== renderRequest) return;
     let html = "";
     if (!a) html = pageHome();
     else if (a === "language") html = pageLanguage();
@@ -2012,19 +2256,22 @@
     else if (a === "results") html = pageResults();
     else if (a === "crop") html = pageCrop(b);
     else if (a === "contact") html = pageContact(b, params.crop);
+    else if (a === "cart") html = pageCart();
+    else if (a === "checkout") html = pageCheckout();
+    else if (a === "orders") html = pageOrders();
+    else if (a === "order-confirmed") html = pageOrderConfirmation(b);
+    else if (a === "accounts") html = pageAccountSwitch();
     else if (a === "role" || (a === "login" && !b)) html = pageLoginHub();
     else if (a === "sell") html = pageSell();
-    else if (a === "otp") html = pageOtp();
+    else if (a === "otp") html = pageLoginHub();
     else if (a === "register" && b === "consumer") html = pageConsumerRegister();
     else if (a === "consumer" && b === "profile") html = pageConsumerProfile();
     else if (a === "admin" && b === "profile") html = pageAdminProfile();
     else if (a === "login" && b === "admin") html = pageAdminLogin();
-    else if (a === "login" && b === "consumer" && c === "mobile") html = pageMobileLogin("consumer");
+    else if (a === "login" && b === "consumer" && c === "mobile") html = pageConsumerLogin();
     else if (a === "login" && b === "consumer") html = pageConsumerLogin();
-    else if (a === "login" && b === "farmer" && c === "fruits" && parts[3] === "verify")
-      html = pageFruitsVerify();
-    else if (a === "login" && b === "farmer" && c === "fruits") html = pageFruits();
-    else if (a === "login" && b === "farmer" && c === "mobile") html = pageMobileLogin("farmer");
+    else if (a === "login" && b === "farmer" && (c === "fruits" || c === "mobile")) html = pageFarmerLogin();
+    else if (a === "login" && b === "farmer" && c === "otp") html = pageFarmerLogin();
     else if (a === "login" && b === "farmer") html = pageFarmerLogin();
     else if (a === "farmer" && b === "add") html = pageAddCrop();
     else if (a === "farmer" && b === "submitted") html = pageSubmitted();
@@ -2040,15 +2287,27 @@
     window.scrollTo(0, 0);
   }
 
-  document.addEventListener("click", onClick);
+  document.addEventListener("click", (event) => {
+    onClick(event).catch((error) => { setFlash(error.message); render(); });
+  });
   document.addEventListener("change", onChange);
   document.addEventListener("submit", (e) => {
     const form = e.target.closest("form[data-form]");
     if (!form) return;
     e.preventDefault();
-    handleForm(form);
+    handleForm(form).catch((error) => {
+      const errorNode = form.querySelector(".error");
+      if (errorNode) showErr(errorNode.id, error.message);
+      else { setFlash(error.message); render(); }
+    });
   });
-  window.addEventListener("hashchange", render);
-  Store.getDb();
+  window.addEventListener("hashchange", () => render());
   render();
+  Store.init().then(() => {
+    backendError = null;
+    render();
+  }).catch((error) => {
+    backendError = error;
+    if (languageChosenThisLoad) render();
+  });
 })();
