@@ -14,6 +14,12 @@ Install these on the computer that will run the application:
 
 No MySQL installation, database account, frontend development server, or additional global npm packages are needed. `better-sqlite3` is a native Node module; on most supported systems npm installs its prebuilt binary. If npm reports that it cannot find a prebuilt binary and tries to compile it, install the platform's C/C++ build tools and retry `npm install`.
 
+## Deploying on Vercel
+
+The repository includes a Vercel Express entry point (`index.js`), `vercel.json`, and a build script that copies the existing frontend into Vercel's static `public/` output. In the Vercel project settings, set the **Root Directory** to the project root (the folder containing this README, `index.js`, and `vercel.json`), not `backend/`. Commit and push these files, then redeploy from Vercel or let its Git integration deploy the new commit. Set `ADMIN_USER` and a strong `ADMIN_PASSWORD` in the Vercel project's Environment Variables before redeploying.
+
+**Vercel persistence limitation:** Vercel Functions only have writable temporary storage. On Vercel, Fieldfare places SQLite data and uploaded photos under `/tmp/fieldfare` so requests do not fail trying to write into the read-only deployment. This temporary data can disappear when the function is recreated and is not shared reliably between function instances. Use Vercel for a public preview/demo with placeholder listings; do not rely on it to retain user accounts, listings, orders, or uploads. Durable application data requires connecting a persistent database and file store and adapting the backend to use them.
+
 ## Get the project
 
 If you already have the project folder, open a terminal in that folder. Otherwise, clone the GitHub repository and enter it:
