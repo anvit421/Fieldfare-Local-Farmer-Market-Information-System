@@ -248,8 +248,6 @@
                 <button type="button" data-action="set-lang" data-lang="en" class="${lang() === "en" ? "active" : ""}">English</button>
                 <button type="button" data-action="set-lang" data-lang="hi" class="${lang() === "hi" ? "active" : ""}">हिन्दी</button>
                 <button type="button" data-action="set-lang" data-lang="kn" class="${lang() === "kn" ? "active" : ""}">ಕನ್ನಡ</button>
-                <hr class="sep" style="margin:6px 0">
-                <a href="#/language" style="display:block;padding:8px 12px;font-size:13px;color:var(--muted);font-weight:600">${t("langWelcomeLink")}</a>
               </div>
             </div>
             <button class="pill theme-toggle" type="button" data-action="toggle-theme" aria-label="${escapeHtml(t(Store.getTheme() === "dark" ? "lightMode" : "darkMode"))}" title="${escapeHtml(t(Store.getTheme() === "dark" ? "lightMode" : "darkMode"))}">

@@ -14,58 +14,6 @@ Install these on the computer that will run the application:
 
 No MySQL installation, database account, frontend development server, or additional global npm packages are needed. `better-sqlite3` is a native Node module; on most supported systems npm installs its prebuilt binary. If npm reports that it cannot find a prebuilt binary and tries to compile it, install the platform's C/C++ build tools and retry `npm install`.
 
-## Deploy to Cloudflare
-
-The Cloudflare setup keeps the HTML/CSS/vanilla JavaScript frontend and uses a Cloudflare Worker running the existing Express-style API, D1 for persistent relational data, and R2 for persistent crop photos. D1 is SQLite-compatible, but the Worker API uses D1's asynchronous API; it cannot run the local `better-sqlite3` native driver. The local Express + SQLite run instructions above remain unchanged.
-
-### One-time setup
-
-Install the root Cloudflare dependencies and authenticate Wrangler:
-
-```sh
-npm install
-npx wrangler login
-npx wrangler d1 create fieldfare
-npx wrangler r2 bucket create fieldfare-uploads
-```
-
-Copy the D1 `database_id` printed by the create command into `wrangler.jsonc` under the `DB` binding (replace the all-zero placeholder). If the database already exists, find its ID in **Cloudflare Dashboard → Storage & databases → D1 SQL Database → fieldfare**. The ID must be the actual database ID from your account; a placeholder UUID causes deployment error 10181. Keep the binding name `DB` and the bucket name `fieldfare-uploads` as configured.
-
-Apply the initial schema and sample placeholder listings, then set the administrator secrets:
-
-```sh
-npx wrangler d1 migrations apply fieldfare --remote
-npx wrangler secret put ADMIN_PASSWORD
-npx wrangler secret put ADMIN_TOKEN_SECRET
-```
-
-Enter a strong admin password and a separate long random token-signing secret when prompted. `ADMIN_USER` is `admin` by default in `wrangler.jsonc`.
-
-### Build, preview, deploy
-
-```sh
-npx wrangler d1 migrations apply fieldfare --local
-npm run cf:dev
-```
-
-Wrangler starts a local Cloudflare preview, usually at `http://localhost:8787`. The preview uses a local D1 database initialized by the first command.
-
-When the preview works, deploy with:
-
-```sh
-npm run cf:deploy
-```
-
-Wrangler prints the public `workers.dev` URL. The Worker serves API requests and Cloudflare serves the built frontend assets. `/api/health` checks the Worker and D1 connection.
-
-### Cloudflare free usage and data notes
-
-- D1's Workers Free allowance currently includes 5 GB total database storage, 5 million rows read per day, and 100,000 rows written per day. If a daily D1 limit is reached, D1 queries fail until the daily reset; they do not silently continue on the free plan. [D1 pricing and free limits](https://developers.cloudflare.com/d1/platform/pricing/)
-- Workers Free currently includes 100,000 requests per day. [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)
-- R2 Standard currently includes 10 GB-month storage, 1 million Class A operations, and 10 million Class B operations monthly; internet egress is free. Usage beyond included amounts can be billed, so monitor the Cloudflare dashboard to keep the project at ₹0. [R2 pricing](https://developers.cloudflare.com/r2/pricing/)
-- The initial D1 migration creates the tables and placeholder marketplace listings. It does not automatically copy existing users, farmer listings, orders, or photos from `backend/database/fieldfare.db` or `backend/uploads/`. The local database remains untouched; migrate records only if you want them online.
-- Cloudflare does not receive the local `.env` file. Set secrets with `wrangler secret put` or in the dashboard, and never commit credentials.
-
 ## Get the project
 
 If you already have the project folder, open a terminal in that folder. Otherwise, clone the GitHub repository and enter it:
@@ -137,6 +85,101 @@ ADMIN_PASSWORD=pass
 ```
 
 The defaults are for local development. Before exposing the app to other people or the public internet, change `ADMIN_PASSWORD` to a strong, unique password and keep `.env` private. Do not commit it to GitHub. If port 5000 is already in use, set `PORT` to another available port and open that port in your browser, for example `http://localhost:5050`.
+
+## Share Fieldfare publicly with a Cloudflare Quick Tunnel
+
+Cloudflare Quick Tunnel temporarily gives the Fieldfare server running on your computer a public HTTPS URL. You do not need to buy hosting or a domain, configure router port forwarding, or ask visitors to join your Wi-Fi. Quick Tunnels are free for testing and development and do not require a Cloudflare account. They are temporary and do not have an uptime guarantee. See [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
+
+### 1. Verify cloudflared on Windows
+
+The downloaded command-line executable is `cloudflared-windows-amd64.exe` in your Downloads folder. Run it from PowerShell; do not double-click it.
+
+```powershell
+Set-Location "$env:USERPROFILE\Downloads"
+.\cloudflared-windows-amd64.exe --version
+```
+
+The version previously verified for this project was `2026.12.0`. A different version may appear if you replace the executable with a newer release.
+
+### 2. Start Fieldfare
+
+Open a PowerShell window and start the existing Express application from its backend folder:
+
+```powershell
+Set-Location "$env:USERPROFILE\Desktop\Local_Farmers_market\backend"
+npm start
+```
+
+The server defaults to port `5000` and prints a message that Fieldfare is available at `http://localhost:5000`. If you have set a different `PORT` in `backend/.env`, use that port in the tunnel command below instead.
+
+### 3. Start the tunnel
+
+Open a second PowerShell window and run:
+
+```powershell
+Set-Location "$env:USERPROFILE\Downloads"
+.\cloudflared-windows-amd64.exe tunnel --url http://localhost:5000
+```
+
+Wait for cloudflared to print a public URL similar to `https://random-name.trycloudflare.com`, then share that URL. For example, a URL previously generated for this project was `https://releases-poly-pilot-graph.trycloudflare.com`; it is only an example and is not permanent. Each Quick Tunnel gets a temporary random URL, and it stops working when the cloudflared process stops.
+
+### How the connection works
+
+```text
+Visitor's browser
+  → Cloudflare HTTPS URL
+  → Cloudflare network
+  → encrypted tunnel
+  → cloudflared running on your laptop
+  → Fieldfare at localhost:5000
+```
+
+The cloudflared process makes an outgoing connection from your laptop to Cloudflare. Your router does not need port forwarding. Visitors can open the URL on mobile data, another Wi-Fi network, or a laptop or phone using Chrome or another modern browser; they do not need to be on your local network.
+
+### Camera permissions
+
+Browsers require a secure context to offer camera access to a website. A normal LAN address such as `http://192.168.0.198:5000` generally is not treated as a secure context, while the Quick Tunnel URL uses HTTPS. Visitors still need to allow camera access in their browser. HTTPS enables the browser permission flow; it does not fix application-level camera or upload problems.
+
+If the camera prompt does not appear, check that:
+
+- The page URL starts with `https://`.
+- The browser's site settings allow camera access for the tunnel URL.
+- Chrome on Android has camera permission in Android's app permissions.
+- In the browser developer console, `window.isSecureContext` is `true` and `navigator.mediaDevices` is available.
+
+### Keep both processes running
+
+Keep **two PowerShell windows** open:
+
+1. Window 1 runs `npm start` (the Fieldfare development server).
+2. Window 2 runs `cloudflared ... tunnel --url ...` (the tunnel).
+
+The laptop must stay switched on and connected to the internet, and both processes must remain running. Closing either window, stopping either process, or losing the connection makes the public website unavailable. Press **Ctrl+C** in the tunnel window to stop sharing it.
+
+### Troubleshooting
+
+**`npm ENOENT` or missing `package.json`:** npm was likely run from the project root, which does not contain the backend's package file. Run `npm install` or `npm start` from `Local_Farmers_market\backend`.
+
+**`cloudflared` is not recognized:** run the executable by its full filename from Downloads as shown above. Do not type only `cloudflared` unless you have separately added it to your system PATH.
+
+**DNS timeout**, for example `lookup region1.v2.argotunnel.com: i/o timeout`: this usually points to DNS or network connectivity trouble. Try these checks in PowerShell:
+
+```powershell
+ping google.com
+nslookup region1.v2.argotunnel.com
+Test-NetConnection region1.v2.argotunnel.com -Port 7844
+ipconfig /flushdns
+```
+
+If name lookup or the port check fails, try another network or check whether a firewall, VPN, or network policy is blocking DNS or outbound tunnel traffic.
+
+**Camera permission does not appear:** confirm the HTTPS URL, check browser site permissions and Android camera permission, and inspect `window.isSecureContext` and `navigator.mediaDevices` in the browser console.
+
+### Price, limitations, and security
+
+Quick Tunnels are free for experimentation and sharing a temporary development preview. This setup does not require paid hosting, a paid domain, or a Cloudflare account. It is not permanent production hosting: the URL is randomly generated and temporary, there is no uptime guarantee, and Fieldfare is only reachable while your laptop, internet connection, local server, and tunnel are all running. Performance depends on the laptop and its internet connection. Quick Tunnels do not let you choose a custom subdomain. A custom domain requires owning a domain and setting up a named Cloudflare Tunnel.
+
+Anyone who has the URL can reach the routes exposed by the local application through the tunnel. Protect sensitive APIs and admin functions with proper authentication and authorization, and do not use real private account information for an exposed demo. Cloudflare Tunnel provides a connection to the app; it does not automatically secure the app's endpoints. Quick Tunnels are intended for testing and development, not production.
 
 ## Using the application
 
